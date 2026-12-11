@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FlirtKey</string>
+    <string name="a11y_label">FlirtKey chat reader</string>
+    <string name="a11y_desc">Lets FlirtKey read the WhatsApp chat on your screen, only when you tap ✨ Suggest on the keyboard. Nothing is stored. The visible messages are sent to Claude to write reply ideas.</string>
+</resources>
