@@ -74,9 +74,17 @@ object ChatParser {
         var contact: String? = null
         val messages = mutableListOf<Pair<Rect, String>>()
         val fallback = mutableListOf<Pair<Rect, String>>()
+        // Tick icons (sent/delivered/read) only appear on your own messages.
+        val ticks = mutableListOf<Rect>()
 
         walk(root, 0) { n ->
             val id = n.viewIdResourceName.orEmpty()
+            if (id.endsWith(":id/status")) {
+                val tr = Rect()
+                n.getBoundsInScreen(tr)
+                ticks += tr
+                return@walk
+            }
             val text = n.text?.toString()?.trim().orEmpty()
             if (text.isEmpty()) return@walk
             val r = Rect()
@@ -92,15 +100,24 @@ object ChatParser {
         val source = if (messages.isNotEmpty()) messages else fallback
         val lines = source
             .sortedBy { it.first.top }
-            .map { (r, t) ->
-                // WhatsApp puts your own bubbles on the right.
-                val mine = r.centerX() > screenWidth / 2
-                ChatLine(if (mine) "Me" else "Them", t)
-            }
+            .map { (r, t) -> ChatLine(if (isMine(r, ticks, screenWidth)) "Me" else "Them", t) }
             .filter { it.text != contact }
             .takeLast(30)
 
         return ChatSnapshot(contact, lines)
+    }
+
+    /**
+     * Your bubbles (green) sit on the right with a gap on the left; theirs start at the left edge.
+     * The text inside a bubble is only as wide as the words, so we look at where the text STARTS,
+     * not its centre. A tick icon just below/beside the text also means it's yours.
+     */
+    private fun isMine(r: Rect, ticks: List<Rect>, screenWidth: Int): Boolean {
+        val hasTick = ticks.any { t ->
+            t.top >= r.top - 10 && t.top <= r.bottom + 40 && t.left >= r.left
+        }
+        if (hasTick) return true
+        return r.left > screenWidth * 0.15
     }
 
     private fun walk(n: AccessibilityNodeInfo?, depth: Int, f: (AccessibilityNodeInfo) -> Unit) {
