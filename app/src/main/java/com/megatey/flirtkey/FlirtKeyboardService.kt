@@ -1,7 +1,10 @@
 package com.megatey.flirtkey
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -64,6 +67,19 @@ class FlirtKeyboardService : InputMethodService() {
         scroll.addView(toneRow)
         topBar.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        val claudeBtn = TextView(this).apply {
+            text = "Claude ↗"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.parseColor("#C15F3C"), 20)
+            setOnClickListener { it.haptic(); onAskClaudeApp() }
+        }
+        topBar.addView(claudeBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(6) })
+
         val suggestBtn = TextView(this).apply {
             text = "✨ Suggest"
             setTextColor(Color.WHITE)
@@ -105,6 +121,7 @@ class FlirtKeyboardService : InputMethodService() {
         }
         if (::toneRow.isInitialized) renderTones()
         autoShift()
+        if (awaitingClaude && ::panel.isInitialized) showPasteFromClaude()
     }
 
     // ---------- Tones ----------
@@ -142,34 +159,111 @@ class FlirtKeyboardService : InputMethodService() {
         return before to after
     }
 
-    private fun onSuggest() {
+    /** Reads the chat and draft; shows a message and returns null if there's nothing to work with. */
+    private fun gatherContext(): Triple<ChatSnapshot?, String, ChatReaderService?>? {
         val (before, after) = currentDraft()
         val draft = before + after
         val reader = ChatReaderService.instance
         val chat = try { reader?.readChat() } catch (_: Exception) { null }
-
         if (chat == null && draft.isBlank()) {
             val msg = if (reader == null)
-                "Chat reading is off. Open the FlirtKey app and turn on \"Chat reading\", or type a draft first."
+                "Chat reading is off. Open the FlirtKey app and turn on \"Chat reading\" (turn it off and on again if it already shows on), or type a draft first."
             else
-                "I couldn't see a WhatsApp chat. Open a chat, or type a draft and tap ✨ again."
+                "I couldn't see a WhatsApp chat. Open a chat with some messages on screen, or type a draft and try again."
             showStatus(msg, null)
-            return
+            return null
         }
+        return Triple(chat, draft, reader)
+    }
 
+    private fun onSuggest() {
+        val (chat, draft, reader) = gatherContext() ?: return
         val tone = Prefs.tone(this)
+        val engine = AiClient.engineName(this)
         val note = when {
-            chat != null -> "Reading ${chat.lines.size} messages${chat.contact?.let { " with $it" } ?: ""}… ($tone)"
-            reader == null -> "Working from your draft only (chat reading is off)… ($tone)"
-            else -> "No chat found, working from your draft… ($tone)"
+            chat != null -> "Reading ${chat.lines.size} messages${chat.contact?.let { " with $it" } ?: ""}… ($tone · $engine)"
+            reader == null -> "Working from your draft only (chat reading is off)… ($tone · $engine)"
+            else -> "No chat found, working from your draft… ($tone · $engine)"
         }
         showStatus(note, null)
 
         val id = ++requestId
-        ClaudeClient.suggest(this, chat, draft, tone) { result ->
+        AiClient.suggest(this, chat, draft, tone) { result ->
             if (id != requestId || !::panel.isInitialized) return@suggest
             result.onSuccess { showSuggestions(it, tone) }
                 .onFailure { showStatus(it.message ?: "Something went wrong.", "Retry") }
+        }
+    }
+
+    // ---------- Claude app (uses the user's Claude subscription) ----------
+
+    private var awaitingClaude = false
+    private var lastClaudePrompt = ""
+
+    private fun onAskClaudeApp() {
+        val (chat, draft, _) = gatherContext() ?: return
+        val tone = Prefs.tone(this)
+        val prompt = AiClient.claudeAppPrompt(this, chat, draft, tone)
+        lastClaudePrompt = prompt
+
+        // Always keep a copy on the clipboard in case the app doesn't accept shared text.
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("FlirtKey request", prompt))
+
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, prompt)
+            setPackage(Prefs.CLAUDE_APP_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = try {
+            startActivity(share); true
+        } catch (_: Exception) {
+            val launch = packageManager.getLaunchIntentForPackage(Prefs.CLAUDE_APP_PACKAGE)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try { startActivity(launch); true } catch (_: Exception) { false }
+            } else false
+        }
+
+        if (opened) {
+            awaitingClaude = true
+            showStatus("Opened Claude. If the request isn't filled in, paste it (it's copied). Copy the reply you like, come back here and tap Paste.", null)
+        } else {
+            showStatus("Couldn't find the Claude app. Your request is copied: open Claude, paste it, copy a reply, then come back.", null)
+            awaitingClaude = true
+        }
+    }
+
+    private fun showPasteFromClaude() {
+        panel.removeAllViews()
+        panel.visibility = View.VISIBLE
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(TextView(this).apply {
+            text = "Back from Claude? Copy a reply there, then tap Paste."
+            setTextColor(subText)
+            textSize = 13f
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(smallButton("📋 Paste") { pasteFromClipboard() })
+        row.addView(smallButton("✕") { awaitingClaude = false; hidePanel() })
+        panel.addView(row)
+    }
+
+    private fun pasteFromClipboard() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        when {
+            text.isEmpty() -> showStatus("Clipboard is empty. In Claude, long-press a reply and tap Copy.", null)
+            text == lastClaudePrompt.trim() -> showStatus("That's still the request. In Claude, long-press the reply you like and tap Copy, then come back.", null)
+            else -> {
+                awaitingClaude = false
+                useSuggestion(text.trim('"'))
+            }
         }
     }
 

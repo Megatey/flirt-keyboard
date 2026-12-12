@@ -30,6 +30,9 @@ class MainActivity : Activity() {
     private lateinit var keyInput: EditText
     private lateinit var aboutInput: EditText
     private lateinit var modelGroup: RadioGroup
+    private lateinit var engineGroup: RadioGroup
+    private lateinit var geminiKeyInput: EditText
+    private lateinit var geminiModelInput: EditText
 
     private val bg = Color.parseColor("#141418")
     private val card = Color.parseColor("#22222A")
@@ -46,11 +49,50 @@ class MainActivity : Activity() {
         }
 
         col.addView(text("💘 FlirtKey", 28f, Color.WHITE, bold = true))
-        col.addView(text("Reply ideas for your WhatsApp chats, written by Claude.", 15f, sub).withBottom(16))
+        col.addView(text("AI reply ideas for your WhatsApp chats.", 15f, sub).withBottom(16))
 
-        // Step 1: API key
-        val s1 = section(col, "1. Your Claude API key")
-        s1.addView(text("Get one at console.anthropic.com → API Keys. It's pay-as-you-go; each suggestion costs a fraction of a cent.", 13f, sub))
+        // Step 1: engine
+        val s0 = section(col, "1. Which AI writes the ✨ Suggest ideas?")
+        engineGroup = RadioGroup(this)
+        engineGroup.addView(radio("Gemini (free, daily limit)", 11))
+        engineGroup.addView(radio("Claude API (needs paid credit)", 12))
+        engineGroup.check(if (Prefs.engine(this) == Prefs.ENGINE_CLAUDE) 12 else 11)
+        s0.addView(engineGroup)
+        s0.addView(text(
+            "The orange \"Claude ↗\" button on the keyboard always works with your Claude app subscription, whichever you pick here.",
+            13f, sub
+        ))
+
+        // Step 2: Gemini key
+        val sg = section(col, "2. Free Gemini API key")
+        sg.addView(text(
+            "Sign in at aistudio.google.com with your Google account and tap \"Create API key\". No card needed.\n\n" +
+                "Note: on Google's free tier, Google may use what you send (including the other person's messages) to improve its products.",
+            13f, sub
+        ))
+        geminiKeyInput = EditText(this).apply {
+            hint = "AIza..."
+            setText(Prefs.geminiKey(this@MainActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            isSingleLine = true
+        }
+        sg.addView(geminiKeyInput)
+        sg.addView(button("Get a free Gemini key", outline = true) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+        })
+        sg.addView(text("Gemini model (change only if you get a \"model not found\" error):", 12f, sub).withTop(10))
+        geminiModelInput = EditText(this).apply {
+            setText(Prefs.geminiModel(this@MainActivity))
+            setTextColor(Color.WHITE)
+            isSingleLine = true
+        }
+        sg.addView(geminiModelInput)
+
+        // Step 3: Claude API key
+        val s1 = section(col, "3. Claude API key (optional, paid)")
+        s1.addView(text("Only needed if you pick Claude API above. Get one at console.anthropic.com → API Keys and add credit. This is billed separately from a Claude app subscription.", 13f, sub))
         keyInput = EditText(this).apply {
             hint = "sk-ant-..."
             setText(Prefs.apiKey(this@MainActivity))
@@ -64,18 +106,17 @@ class MainActivity : Activity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.anthropic.com/settings/keys")))
         })
 
-        // Step 2: model
-        val s2 = section(col, "2. Speed or brains")
+        s1.addView(text("Claude model:", 12f, sub).withTop(10))
         modelGroup = RadioGroup(this)
         val fast = radio("Fast (Claude Haiku) — recommended", 1)
         val smart = radio("Smarter (Claude Sonnet) — a bit slower", 2)
         modelGroup.addView(fast)
         modelGroup.addView(smart)
         modelGroup.check(if (Prefs.model(this) == Prefs.MODEL_SMART) 2 else 1)
-        s2.addView(modelGroup)
+        s1.addView(modelGroup)
 
-        // Step 3: about me
-        val s3 = section(col, "3. About you (optional)")
+        // Step 4: about me
+        val s3 = section(col, "4. About you (optional)")
         s3.addView(text("Helps the replies sound like you. E.g. \"I'm 26, from Lagos. I text short, use Pidgin sometimes, not too many emojis.\"", 13f, sub))
         aboutInput = EditText(this).apply {
             setText(Prefs.aboutMe(this@MainActivity))
@@ -90,7 +131,7 @@ class MainActivity : Activity() {
         col.addView(button("Save settings") { save() }.withTop(8))
 
         // Step 4: keyboard
-        val s4 = section(col, "4. Turn on the keyboard")
+        val s4 = section(col, "5. Turn on the keyboard")
         keyboardStatus = text("", 14f, Color.WHITE)
         s4.addView(keyboardStatus)
         s4.addView(button("Enable FlirtKey keyboard", outline = true) {
@@ -101,7 +142,7 @@ class MainActivity : Activity() {
         })
 
         // Step 5: chat reading
-        val s5 = section(col, "5. Turn on chat reading")
+        val s5 = section(col, "6. Turn on chat reading")
         readerStatus = text("", 14f, Color.WHITE)
         s5.addView(readerStatus)
         s5.addView(text(
@@ -118,8 +159,8 @@ class MainActivity : Activity() {
         })
 
         // Step 6: try it
-        val s6 = section(col, "6. Try it")
-        s6.addView(text("In a WhatsApp chat, tap the message box, pick a tone, then tap ✨ Suggest. Tap an idea to put it in the box, edit if you like, then send. Tap 🌐 to go back to your normal keyboard.", 13f, sub))
+        val s6 = section(col, "7. Try it")
+        s6.addView(text("In a WhatsApp chat, tap the message box, pick a tone, then tap ✨ Suggest. Tap an idea to put it in the box, edit if you like, then send. Or tap \"Claude ↗\" to send the chat to your Claude app, copy a reply there, come back and tap Paste. Tap 🌐 to go back to your normal keyboard.", 13f, sub))
         s6.addView(EditText(this).apply {
             hint = "Test the keyboard here"
             setTextColor(Color.WHITE)
@@ -139,6 +180,9 @@ class MainActivity : Activity() {
     }
 
     private fun save(showToast: Boolean = true) {
+        Prefs.setEngine(this, if (engineGroup.checkedRadioButtonId == 12) Prefs.ENGINE_CLAUDE else Prefs.ENGINE_GEMINI)
+        Prefs.setGeminiKey(this, geminiKeyInput.text.toString())
+        Prefs.setGeminiModel(this, geminiModelInput.text.toString())
         Prefs.setApiKey(this, keyInput.text.toString())
         Prefs.setModel(this, if (modelGroup.checkedRadioButtonId == 2) Prefs.MODEL_SMART else Prefs.MODEL_FAST)
         Prefs.setAboutMe(this, aboutInput.text.toString())
