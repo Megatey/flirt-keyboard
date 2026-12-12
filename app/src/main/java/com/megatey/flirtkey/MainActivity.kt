@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var aboutInput: EditText
     private lateinit var modelGroup: RadioGroup
     private lateinit var engineGroup: RadioGroup
+    private lateinit var liveCheck: CheckBox
     private lateinit var geminiKeyInput: EditText
     private lateinit var geminiModelInput: EditText
 
@@ -116,7 +118,7 @@ class MainActivity : Activity() {
         s1.addView(modelGroup)
 
         // Step 4: about me
-        val s3 = section(col, "4. About you (optional)")
+        val s3 = section(col, "4. About you & typing suggestions")
         s3.addView(text("Helps the replies sound like you. E.g. \"I'm 26, from Lagos. I text short, use Pidgin sometimes, not too many emojis.\"", 13f, sub))
         aboutInput = EditText(this).apply {
             setText(Prefs.aboutMe(this@MainActivity))
@@ -127,6 +129,14 @@ class MainActivity : Activity() {
             setHintTextColor(Color.GRAY)
         }
         s3.addView(aboutInput)
+        liveCheck = CheckBox(this).apply {
+            text = "Suggest ways to finish my message while I type (uses more of the free daily limit)"
+            setTextColor(Color.WHITE)
+            isChecked = Prefs.liveSuggest(this@MainActivity)
+        }
+        s3.addView(liveCheck, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
 
         col.addView(button("Save settings") { save() }.withTop(8))
 
@@ -160,7 +170,7 @@ class MainActivity : Activity() {
 
         // Step 6: try it
         val s6 = section(col, "7. Try it")
-        s6.addView(text("In a WhatsApp chat, tap the message box, pick a tone, then tap ✨ Suggest. Tap an idea to put it in the box, edit if you like, then send. Or tap \"Claude ↗\" to send the chat to your Claude app, copy a reply there, come back and tap Paste. Tap 🌐 to go back to your normal keyboard.", 13f, sub))
+        s6.addView(text("In a WhatsApp chat, tap the message box, pick a tone, then tap ✨ Suggest. Want a specific kind of reply? Tap ✎ Hint first, type what it should say (e.g. \"ask her out for Friday\"), then tap ✨ Go. Tap an idea to put it in the box, edit if you like, then send. Or tap \"Claude ↗\" to send the chat to your Claude app, copy a reply there, come back and tap Paste. Tap 🌐 to go back to your normal keyboard.", 13f, sub))
         s6.addView(EditText(this).apply {
             hint = "Test the keyboard here"
             setTextColor(Color.WHITE)
@@ -186,6 +196,7 @@ class MainActivity : Activity() {
         Prefs.setApiKey(this, keyInput.text.toString())
         Prefs.setModel(this, if (modelGroup.checkedRadioButtonId == 2) Prefs.MODEL_SMART else Prefs.MODEL_FAST)
         Prefs.setAboutMe(this, aboutInput.text.toString())
+        Prefs.setLiveSuggest(this, liveCheck.isChecked)
         if (showToast) Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
     }
 

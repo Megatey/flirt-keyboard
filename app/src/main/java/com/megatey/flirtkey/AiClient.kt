@@ -41,21 +41,48 @@ object AiClient {
         chat: ChatSnapshot?,
         draft: String,
         tone: String,
+        hint: String,
         callback: (Result<List<String>>) -> Unit
     ) {
-        val engine = Prefs.engine(ctx)
+        askAi(ctx, systemPrompt(Prefs.aboutMe(ctx)), userPrompt(chat, draft, tone, hint), 700, callback)
+    }
+
+    /** Ways to finish the message the user is typing right now. */
+    fun complete(
+        ctx: Context,
+        chat: ChatSnapshot?,
+        draft: String,
+        tone: String,
+        hint: String,
+        callback: (Result<List<String>>) -> Unit
+    ) {
+        val sb = StringBuilder()
+        sb.append("You are the autocomplete in the user's phone keyboard. The user is in the middle of typing a WhatsApp message.\n\n")
+        sb.append("Give 3 different ways to FINISH the message they are typing. Each option must be the FULL message: start with exactly what they have typed so far (keep their words as they are), then continue naturally. If they stopped mid-word, finish the word.\n")
+        sb.append("Keep additions short: usually finish the sentence or add one short sentence. Match their language, slang and style.\n\n")
+        sb.append("Rules:\n").append(RULES)
+        sb.append("\n\nReply with ONLY this JSON and nothing else: {\"suggestions\": [\"full message 1\", \"full message 2\", \"full message 3\"]}")
         val about = Prefs.aboutMe(ctx)
+        if (about.isNotBlank()) sb.append("\n\nAbout the user and how they text:\n").append(about.trim())
+
+        val u = StringBuilder()
+        u.append(contextBlock(chat, tone, hint))
+        u.append("\nWhat I've typed so far: \"").append(draft).append("\"\n")
+        u.append("\nGive 3 ways to finish it.")
+        askAi(ctx, sb.toString(), u.toString(), 400, callback)
+    }
+
+    private fun askAi(ctx: Context, system: String, user: String, maxTokens: Int, callback: (Result<List<String>>) -> Unit) {
+        val engine = Prefs.engine(ctx)
         val claudeKey = Prefs.apiKey(ctx)
         val claudeModel = Prefs.model(ctx)
         val geminiKey = Prefs.geminiKey(ctx)
         val geminiModel = Prefs.geminiModel(ctx)
         executor.execute {
             val result = runCatching {
-                val system = systemPrompt(about)
-                val user = userPrompt(chat, draft, tone)
                 val raw = if (engine == Prefs.ENGINE_CLAUDE) {
                     if (claudeKey.isEmpty()) throw IllegalStateException("Open the FlirtKey app and add your Claude API key, or switch to Gemini (free).")
-                    callClaude(claudeKey, claudeModel, system, user)
+                    callClaude(claudeKey, claudeModel, system, user, maxTokens)
                 } else {
                     if (geminiKey.isEmpty()) throw IllegalStateException("Open the FlirtKey app and add your free Gemini API key.")
                     callGemini(geminiKey, geminiModel, system, user)
@@ -67,13 +94,13 @@ object AiClient {
     }
 
     /** A plain-language request to paste into the Claude app. */
-    fun claudeAppPrompt(ctx: Context, chat: ChatSnapshot?, draft: String, tone: String): String {
+    fun claudeAppPrompt(ctx: Context, chat: ChatSnapshot?, draft: String, tone: String, hint: String): String {
         val about = Prefs.aboutMe(ctx)
         val sb = StringBuilder()
         sb.append("Help me write my next WhatsApp message. Give me 3 short options I can copy and send, each on its own line, with no extra commentary.\n\n")
         sb.append("Guidelines:\n").append(RULES).append("\n")
         if (about.isNotBlank()) sb.append("\nAbout me and how I text:\n").append(about.trim()).append("\n")
-        sb.append("\n").append(userPrompt(chat, draft, tone))
+        sb.append("\n").append(userPrompt(chat, draft, tone, hint))
         return sb.toString()
     }
 
@@ -88,11 +115,14 @@ object AiClient {
         return sb.toString()
     }
 
-    private fun userPrompt(chat: ChatSnapshot?, draft: String, tone: String): String {
+    private fun contextBlock(chat: ChatSnapshot?, tone: String, hint: String): String {
         val sb = StringBuilder()
         sb.append("Tone: ").append(tone)
         TONE_GUIDE[tone]?.let { sb.append(" (").append(it).append(")") }
         sb.append("\n")
+        if (hint.isNotBlank()) {
+            sb.append("IMPORTANT - what I want this message to say or do: ").append(hint.trim()).append("\n")
+        }
         if (chat != null) {
             chat.contact?.let { sb.append("Chatting with: ").append(it).append("\n") }
             sb.append("\nRecent chat (oldest first):\n")
@@ -100,6 +130,12 @@ object AiClient {
         } else {
             sb.append("\n(No chat history available.)\n")
         }
+        return sb.toString()
+    }
+
+    private fun userPrompt(chat: ChatSnapshot?, draft: String, tone: String, hint: String): String {
+        val sb = StringBuilder()
+        sb.append(contextBlock(chat, tone, hint))
         if (draft.isNotBlank()) {
             sb.append("\nMy draft so far: \"").append(draft.trim()).append("\"\n")
         }
@@ -109,10 +145,10 @@ object AiClient {
 
     // ---------- Claude API ----------
 
-    private fun callClaude(key: String, model: String, system: String, user: String): String {
+    private fun callClaude(key: String, model: String, system: String, user: String, maxTokens: Int): String {
         val body = JSONObject()
             .put("model", model)
-            .put("max_tokens", 700)
+            .put("max_tokens", maxTokens)
             .put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
         val (code, text) = post(

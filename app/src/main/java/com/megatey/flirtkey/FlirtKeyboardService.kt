@@ -34,9 +34,22 @@ class FlirtKeyboardService : InputMethodService() {
     private lateinit var panel: LinearLayout
     private lateinit var keysArea: LinearLayout
 
+    private lateinit var liveScroll: HorizontalScrollView
+    private lateinit var liveRow: LinearLayout
+    private lateinit var hintBtn: TextView
+
     private var shift = Shift.OFF
     private var symbols = false
     private var requestId = 0
+
+    // Hint ("what should the reply be about?") typed on this keyboard
+    private var hintMode = false
+    private val hintText = StringBuilder()
+
+    // Live suggestions while typing
+    private var liveRequestId = 0
+    private var lastLiveDraft = ""
+    private val liveRunnable = Runnable { runLiveSuggest() }
     private val handler = Handler(Looper.getMainLooper())
 
     // Colours
@@ -67,6 +80,19 @@ class FlirtKeyboardService : InputMethodService() {
         scroll.addView(toneRow)
         topBar.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        hintBtn = TextView(this).apply {
+            text = "✎ Hint"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(keyBgSpecial, 20)
+            setOnClickListener { it.haptic(); if (hintMode) finishHint() else startHint() }
+        }
+        topBar.addView(hintBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(6) })
+
         val claudeBtn = TextView(this).apply {
             text = "Claude ↗"
             setTextColor(Color.WHITE)
@@ -95,6 +121,16 @@ class FlirtKeyboardService : InputMethodService() {
         ).apply { marginStart = dp(6) })
         root.addView(topBar)
 
+        // Live "finish my message" strip
+        liveScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        liveRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        liveScroll.addView(liveRow)
+        root.addView(liveScroll)
+
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -117,7 +153,11 @@ class FlirtKeyboardService : InputMethodService() {
         super.onStartInputView(info, restarting)
         if (!restarting) {
             symbols = false
+            hintMode = false
+            hintText.setLength(0)
             hidePanel()
+            clearLive()
+            if (::hintBtn.isInitialized) updateHintButton()
         }
         if (::toneRow.isInitialized) renderTones()
         autoShift()
@@ -188,7 +228,7 @@ class FlirtKeyboardService : InputMethodService() {
         showStatus(note, null)
 
         val id = ++requestId
-        AiClient.suggest(this, chat, draft, tone) { result ->
+        AiClient.suggest(this, chat, draft, tone, hintText.toString()) { result ->
             if (id != requestId || !::panel.isInitialized) return@suggest
             result.onSuccess { showSuggestions(it, tone) }
                 .onFailure { showStatus(it.message ?: "Something went wrong.", "Retry") }
@@ -203,7 +243,7 @@ class FlirtKeyboardService : InputMethodService() {
     private fun onAskClaudeApp() {
         val (chat, draft, _) = gatherContext() ?: return
         val tone = Prefs.tone(this)
-        val prompt = AiClient.claudeAppPrompt(this, chat, draft, tone)
+        val prompt = AiClient.claudeAppPrompt(this, chat, draft, tone, hintText.toString())
         lastClaudePrompt = prompt
 
         // Always keep a copy on the clipboard in case the app doesn't accept shared text.
@@ -295,7 +335,7 @@ class FlirtKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(TextView(this).apply {
-            text = "$tone ideas · tap one to use it"
+            text = if (hintText.isBlank()) "$tone ideas · tap one to use it" else "$tone · hint: $hintText"
             setTextColor(subText)
             textSize = 12f
             setPadding(dp(6), 0, 0, 0)
@@ -329,6 +369,7 @@ class FlirtKeyboardService : InputMethodService() {
         ic.commitText(text, 1)
         ic.endBatchEdit()
         hidePanel()
+        clearLive()
     }
 
     private fun hidePanel() {
@@ -449,15 +490,177 @@ class FlirtKeyboardService : InputMethodService() {
     }
 
     private fun deleteOne() {
+        if (hintMode) {
+            if (hintText.isNotEmpty()) {
+                val cut = Character.offsetByCodePoints(hintText, hintText.length, -1)
+                hintText.setLength(cut)
+            }
+            showHintPanel()
+            return
+        }
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        scheduleLive()
     }
 
     private fun commit(s: String) {
+        if (hintMode) {
+            hintText.append(s)
+            showHintPanel()
+            return
+        }
         currentInputConnection?.commitText(s, 1)
         if (s == " " || s == ".") autoShift()
+        scheduleLive()
+    }
+
+    // ---------- Hint ----------
+
+    private fun startHint() {
+        hintMode = true
+        clearLive()
+        if (shift != Shift.LOCK) { shift = Shift.ONCE; renderKeys() }
+        updateHintButton()
+        showHintPanel()
+    }
+
+    /** Leaves hint mode and goes straight to suggestions using the hint. */
+    private fun finishHint() {
+        hintMode = false
+        updateHintButton()
+        autoShift()
+        onSuggest()
+    }
+
+    private fun cancelHint() {
+        hintMode = false
+        hintText.setLength(0)
+        updateHintButton()
+        hidePanel()
+        autoShift()
+    }
+
+    private fun updateHintButton() {
+        hintBtn.text = when {
+            hintMode -> "✓ Done"
+            hintText.isNotBlank() -> "✎ Hint ✓"
+            else -> "✎ Hint"
+        }
+        hintBtn.background = rounded(
+            if (hintMode || hintText.isNotBlank()) Color.parseColor("#3D5A80") else keyBgSpecial, 20
+        )
+    }
+
+    private fun showHintPanel() {
+        panel.removeAllViews()
+        panel.visibility = View.VISIBLE
+        panel.addView(TextView(this).apply {
+            text = "What should the reply say or do? Type it below. It won't go into the chat."
+            setTextColor(subText)
+            textSize = 12f
+            setPadding(dp(6), 0, dp(6), dp(4))
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(TextView(this).apply {
+            text = if (hintText.isEmpty()) "e.g. ask her out for Friday" else "$hintText▏"
+            setTextColor(if (hintText.isEmpty()) Color.GRAY else textCol)
+            textSize = 15f
+            maxLines = 3
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = rounded(Color.parseColor("#2E2E38"), 12)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(smallButton("✨ Go") { finishHint() })
+        row.addView(smallButton("✕") { cancelHint() })
+        panel.addView(row)
+    }
+
+    // ---------- Live suggestions while typing ----------
+
+    private fun scheduleLive() {
+        handler.removeCallbacks(liveRunnable)
+        if (!Prefs.liveSuggest(this) || hintMode) return
+        handler.postDelayed(liveRunnable, 1500)
+    }
+
+    private fun clearLive() {
+        handler.removeCallbacks(liveRunnable)
+        liveRequestId++
+        lastLiveDraft = ""
+        if (::liveRow.isInitialized) {
+            liveRow.removeAllViews()
+            liveScroll.visibility = View.GONE
+        }
+    }
+
+    private fun runLiveSuggest() {
+        if (hintMode || !::liveRow.isInitialized) return
+        val (before, after) = currentDraft()
+        val draft = before + after
+        if (draft.trim().length < 3) { clearLive(); return }
+        if (draft == lastLiveDraft) return
+        lastLiveDraft = draft
+
+        val chat = try { ChatReaderService.instance?.readChat() } catch (_: Exception) { null }
+        showLive(listOf("…"), draft, loading = true)
+        val id = ++liveRequestId
+        AiClient.complete(this, chat, draft, Prefs.tone(this), hintText.toString()) { result ->
+            if (id != liveRequestId) return@complete
+            val nowDraft = currentDraft().let { it.first + it.second }
+            if (nowDraft != draft) return@complete // user kept typing
+            result.onSuccess { showLive(it, draft, loading = false) }
+                .onFailure {
+                    val msg = it.message.orEmpty()
+                    if (msg.contains("429")) showLive(listOf("⚠ Free limit reached, try later"), draft, loading = true)
+                    else clearLive()
+                }
+        }
+    }
+
+    private fun showLive(options: List<String>, draft: String, loading: Boolean) {
+        liveRow.removeAllViews()
+        liveScroll.visibility = View.VISIBLE
+        for (opt in options) {
+            // Show only the new part when the option continues the draft.
+            val shown = if (!loading && opt.startsWith(draft.trimEnd()) && opt.length > draft.trimEnd().length)
+                "…" + opt.substring(draft.trimEnd().length).trimEnd()
+            else opt
+            val chip = TextView(this).apply {
+                text = shown
+                setTextColor(if (loading) subText else textCol)
+                textSize = 14f
+                maxLines = 1
+                maxWidth = dp(260)
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                background = rounded(Color.parseColor("#2E2E38"), 16)
+                if (!loading) setOnClickListener {
+                    it.haptic()
+                    useSuggestion(opt)
+                    clearLive()
+                }
+            }
+            liveRow.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) })
+        }
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // Message sent / box cleared: drop stale live ideas.
+        if (newSelStart == 0 && newSelEnd == 0 && ::liveRow.isInitialized && liveRow.childCount > 0) {
+            val (b, a) = currentDraft()
+            if ((b + a).isBlank()) clearLive()
+        }
     }
 
     private fun enter() {
+        if (hintMode) { finishHint(); return }
         val ic = currentInputConnection ?: return
         val ei = currentInputEditorInfo
         val action = (ei?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
@@ -474,7 +677,7 @@ class FlirtKeyboardService : InputMethodService() {
     }
 
     private fun autoShift() {
-        if (!::keysArea.isInitialized || symbols || shift == Shift.LOCK) return
+        if (!::keysArea.isInitialized || symbols || shift == Shift.LOCK || hintMode) return
         val ic = currentInputConnection ?: return
         val ei = currentInputEditorInfo ?: return
         val caps = ic.getCursorCapsMode(ei.inputType) != 0

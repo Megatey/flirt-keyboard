@@ -37,6 +37,9 @@ object Prefs {
     fun aboutMe(ctx: Context): String = sp(ctx).getString("about_me", "").orEmpty()
     fun setAboutMe(ctx: Context, v: String) = sp(ctx).edit().putString("about_me", v).apply()
 
+    fun liveSuggest(ctx: Context): Boolean = sp(ctx).getBoolean("live_suggest", true)
+    fun setLiveSuggest(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("live_suggest", v).apply()
+
     fun tone(ctx: Context): String = sp(ctx).getString("tone", TONES[0]).orEmpty().ifBlank { TONES[0] }
     fun setTone(ctx: Context, v: String) = sp(ctx).edit().putString("tone", v).apply()
 }
