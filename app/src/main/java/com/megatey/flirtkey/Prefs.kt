@@ -42,4 +42,40 @@ object Prefs {
 
     fun tone(ctx: Context): String = sp(ctx).getString("tone", TONES[0]).orEmpty().ifBlank { TONES[0] }
     fun setTone(ctx: Context, v: String) = sp(ctx).edit().putString("tone", v).apply()
+
+    // ---------- Keyboard look & feel ----------
+
+    const val THEME_SYSTEM = "system"   // Classic, follows the phone's dark mode
+    const val THEME_LIGHT = "light"     // Classic light
+    const val THEME_DARK = "dark"       // Classic dark
+    const val THEME_FLIRT = "flirt"     // Original FlirtKey pink
+
+    fun theme(ctx: Context): String = sp(ctx).getString("theme", THEME_SYSTEM).orEmpty().ifBlank { THEME_SYSTEM }
+    fun setTheme(ctx: Context, v: String) = sp(ctx).edit().putString("theme", v).apply()
+
+    fun vibrate(ctx: Context): Boolean = sp(ctx).getBoolean("kb_vibrate", true)
+    fun setVibrate(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_vibrate", v).apply()
+
+    fun sound(ctx: Context): Boolean = sp(ctx).getBoolean("kb_sound", true)
+    fun setSound(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_sound", v).apply()
+
+    fun keyPopup(ctx: Context): Boolean = sp(ctx).getBoolean("kb_popup", true)
+    fun setKeyPopup(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_popup", v).apply()
+
+    fun numberRow(ctx: Context): Boolean = sp(ctx).getBoolean("kb_number_row", false)
+    fun setNumberRow(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_number_row", v).apply()
+
+    fun wordSuggest(ctx: Context): Boolean = sp(ctx).getBoolean("kb_word_suggest", true)
+    fun setWordSuggest(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_word_suggest", v).apply()
+
+    /** Whether the AI bar (tones, Hint, Claude, Suggest) is shown above the keys. */
+    fun aiBar(ctx: Context): Boolean = sp(ctx).getBoolean("kb_ai_bar", true)
+    fun setAiBar(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_ai_bar", v).apply()
+
+    fun recentEmojis(ctx: Context): List<String> =
+        sp(ctx).getString("recent_emojis", "").orEmpty().split(' ').filter { it.isNotEmpty() }
+    fun addRecentEmoji(ctx: Context, e: String) {
+        val list = (listOf(e) + recentEmojis(ctx).filter { it != e }).take(32)
+        sp(ctx).edit().putString("recent_emojis", list.joinToString(" ")).apply()
+    }
 }

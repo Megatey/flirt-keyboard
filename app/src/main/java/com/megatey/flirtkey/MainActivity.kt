@@ -35,6 +35,12 @@ class MainActivity : Activity() {
     private lateinit var liveCheck: CheckBox
     private lateinit var geminiKeyInput: EditText
     private lateinit var geminiModelInput: EditText
+    private lateinit var themeGroup: RadioGroup
+    private lateinit var vibrateCheck: CheckBox
+    private lateinit var soundCheck: CheckBox
+    private lateinit var popupCheck: CheckBox
+    private lateinit var wordsCheck: CheckBox
+    private lateinit var numberRowCheck: CheckBox
 
     private val bg = Color.parseColor("#141418")
     private val card = Color.parseColor("#22222A")
@@ -138,6 +144,29 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) })
 
+        // Keyboard look & feel
+        val sk = section(col, "Keyboard look & feel")
+        sk.addView(text("Theme:", 12f, sub))
+        themeGroup = RadioGroup(this)
+        themeGroup.addView(radio("Classic, follows phone's dark mode", 21))
+        themeGroup.addView(radio("Classic light", 22))
+        themeGroup.addView(radio("Classic dark", 23))
+        themeGroup.addView(radio("FlirtKey pink (original)", 24))
+        themeGroup.check(when (Prefs.theme(this)) {
+            Prefs.THEME_LIGHT -> 22
+            Prefs.THEME_DARK -> 23
+            Prefs.THEME_FLIRT -> 24
+            else -> 21
+        })
+        sk.addView(themeGroup)
+        vibrateCheck = checkBox("Vibrate on key press", Prefs.vibrate(this))
+        soundCheck = checkBox("Sound on key press (follows your phone's volume and silent mode)", Prefs.sound(this))
+        popupCheck = checkBox("Show the letter in a bubble when pressed", Prefs.keyPopup(this))
+        wordsCheck = checkBox("Word suggestions while typing", Prefs.wordSuggest(this))
+        numberRowCheck = checkBox("Number row on top", Prefs.numberRow(this))
+        listOf(vibrateCheck, soundCheck, popupCheck, wordsCheck, numberRowCheck).forEach { sk.addView(it) }
+        sk.addView(text("Tip: tap ✨ at the left of the word bar to hide or show the AI buttons. Long-press the top letters for numbers, and long-press space to change keyboard.", 13f, sub).withTop(6))
+
         col.addView(button("Save settings") { save() }.withTop(8))
 
         // Step 4: keyboard
@@ -170,7 +199,7 @@ class MainActivity : Activity() {
 
         // Step 6: try it
         val s6 = section(col, "7. Try it")
-        s6.addView(text("In a WhatsApp chat, tap the message box, pick a tone, then tap ✨ Suggest. Want a specific kind of reply? Tap ✎ Hint first, type what it should say (e.g. \"ask her out for Friday\"), then tap ✨ Go. Tap an idea to put it in the box, edit if you like, then send. Or tap \"Claude ↗\" to send the chat to your Claude app, copy a reply there, come back and tap Paste. Tap 🌐 to go back to your normal keyboard.", 13f, sub))
+        s6.addView(text("In a WhatsApp chat, tap the message box, pick a tone, then tap ✨ Suggest. Want a specific kind of reply? Tap ✎ Hint first, type what it should say (e.g. \"ask her out for Friday\"), then tap ✨ Go. Tap an idea to put it in the box, edit if you like, then send. Or tap \"Claude ↗\" to send the chat to your Claude app, copy a reply there, come back and tap Paste. Tap 😊 for emojis and 🌐 to go back to your normal keyboard.", 13f, sub))
         s6.addView(EditText(this).apply {
             hint = "Test the keyboard here"
             setTextColor(Color.WHITE)
@@ -197,6 +226,17 @@ class MainActivity : Activity() {
         Prefs.setModel(this, if (modelGroup.checkedRadioButtonId == 2) Prefs.MODEL_SMART else Prefs.MODEL_FAST)
         Prefs.setAboutMe(this, aboutInput.text.toString())
         Prefs.setLiveSuggest(this, liveCheck.isChecked)
+        Prefs.setTheme(this, when (themeGroup.checkedRadioButtonId) {
+            22 -> Prefs.THEME_LIGHT
+            23 -> Prefs.THEME_DARK
+            24 -> Prefs.THEME_FLIRT
+            else -> Prefs.THEME_SYSTEM
+        })
+        Prefs.setVibrate(this, vibrateCheck.isChecked)
+        Prefs.setSound(this, soundCheck.isChecked)
+        Prefs.setKeyPopup(this, popupCheck.isChecked)
+        Prefs.setWordSuggest(this, wordsCheck.isChecked)
+        Prefs.setNumberRow(this, numberRowCheck.isChecked)
         if (showToast) Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
     }
 
@@ -236,6 +276,12 @@ class MainActivity : Activity() {
         textSize = size
         setTextColor(color)
         if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    private fun checkBox(label: String, value: Boolean) = CheckBox(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        isChecked = value
     }
 
     private fun radio(label: String, id: Int) = RadioButton(this).apply {

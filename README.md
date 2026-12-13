@@ -8,7 +8,8 @@ An Android keyboard that reads the WhatsApp chat on your screen (only when you t
 3. Open FlirtKey and follow the 6 steps on screen.
 
 ## How it works
-- **FlirtKeyboardService**: the keyboard, with tone chips, ✨ Suggest and a basic QWERTY layout. 🌐 switches back to your usual keyboard.
+- **FlirtKeyboardService**: the keyboard, with tone chips, ✨ Suggest and a full QWERTY layout: vibration, click sound and letter bubble on each key, a 😊 emoji panel, word suggestions, Classic light/dark themes and an optional number row. 🌐 switches back to your usual keyboard.
+- **WordPredictor**: offline word suggestions from a bundled English word list (`assets/words.txt`) plus the words you type. Nothing leaves the phone.
 - **ChatReaderService**: an accessibility service limited to WhatsApp. It reads the visible messages on demand and stores nothing.
 - **ClaudeClient**: calls the Anthropic Messages API with your own API key.
 
