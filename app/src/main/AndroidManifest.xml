@@ -4,6 +4,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Lets the keyboard notice new screenshots and put them on the clipboard. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <!-- Lets the keyboard find and open the Claude app. -->
     <queries>
         <package android:name="com.anthropic.claude" />
@@ -50,5 +56,11 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_config" />
         </service>
+        <!-- Shares saved screenshots with the app you paste into. -->
+        <provider
+            android:name=".ClipFileProvider"
+            android:authorities="com.megatey.flirtkey.clips"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

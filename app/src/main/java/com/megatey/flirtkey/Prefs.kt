@@ -72,6 +72,13 @@ object Prefs {
     fun aiBar(ctx: Context): Boolean = sp(ctx).getBoolean("kb_ai_bar", true)
     fun setAiBar(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_ai_bar", v).apply()
 
+    fun clipHistory(ctx: Context): Boolean = sp(ctx).getBoolean("kb_clip_history", true)
+    fun setClipHistory(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_clip_history", v).apply()
+
+    /** Copy each new screenshot to the clipboard (needs photo access). */
+    fun screenshotClips(ctx: Context): Boolean = sp(ctx).getBoolean("kb_screenshot_clips", true)
+    fun setScreenshotClips(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_screenshot_clips", v).apply()
+
     fun recentEmojis(ctx: Context): List<String> =
         sp(ctx).getString("recent_emojis", "").orEmpty().split(' ').filter { it.isNotEmpty() }
     fun addRecentEmoji(ctx: Context, e: String) {

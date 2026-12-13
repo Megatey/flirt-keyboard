@@ -41,6 +41,9 @@ class MainActivity : Activity() {
     private lateinit var popupCheck: CheckBox
     private lateinit var wordsCheck: CheckBox
     private lateinit var numberRowCheck: CheckBox
+    private lateinit var clipCheck: CheckBox
+    private lateinit var shotCheck: CheckBox
+    private lateinit var shotStatus: TextView
 
     private val bg = Color.parseColor("#141418")
     private val card = Color.parseColor("#22222A")
@@ -167,6 +170,24 @@ class MainActivity : Activity() {
         listOf(vibrateCheck, soundCheck, popupCheck, wordsCheck, numberRowCheck).forEach { sk.addView(it) }
         sk.addView(text("Tip: tap ✨ at the left of the word bar to hide or show the AI buttons. Long-press the top letters for numbers, and long-press space to change keyboard.", 13f, sub).withTop(6))
 
+        // Clipboard
+        val sc = section(col, "Clipboard")
+        sc.addView(text("Tap 📋 on the keyboard to see what you copied and paste it again. Just-copied text or a new screenshot also shows in the word bar for one-tap paste. Everything stays on your phone.", 13f, sub))
+        clipCheck = checkBox("Keep clipboard history", Prefs.clipHistory(this))
+        shotCheck = checkBox("Copy screenshots to the clipboard", Prefs.screenshotClips(this))
+        sc.addView(clipCheck)
+        sc.addView(shotCheck)
+        shotStatus = text("", 14f, Color.WHITE).withTop(6)
+        sc.addView(shotStatus)
+        sc.addView(button("Allow access to screenshots", outline = true) {
+            if (ScreenshotWatcher.hasPermission(this)) {
+                Toast.makeText(this, "Already allowed", Toast.LENGTH_SHORT).show()
+            } else {
+                requestPermissions(arrayOf(ScreenshotWatcher.permission()), 7)
+            }
+        })
+        sc.addView(text("If your phone asks, pick \"Allow all\" (not \"Select photos\"), or new screenshots won't be seen. If it no longer asks, allow Photos in App info → Permissions.", 12f, sub).withTop(6))
+
         col.addView(button("Save settings") { save() }.withTop(8))
 
         // Step 4: keyboard
@@ -237,7 +258,14 @@ class MainActivity : Activity() {
         Prefs.setKeyPopup(this, popupCheck.isChecked)
         Prefs.setWordSuggest(this, wordsCheck.isChecked)
         Prefs.setNumberRow(this, numberRowCheck.isChecked)
+        Prefs.setClipHistory(this, clipCheck.isChecked)
+        Prefs.setScreenshotClips(this, shotCheck.isChecked)
         if (showToast) Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshStatus()
     }
 
     override fun onPause() {
@@ -254,6 +282,9 @@ class MainActivity : Activity() {
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         val readerOn = enabled.contains("$packageName/")
         readerStatus.text = if (readerOn) "✅ Chat reading is on" else "⚪ Chat reading is off"
+
+        shotStatus.text = if (ScreenshotWatcher.hasPermission(this)) "✅ Screenshot access allowed"
+        else "⚪ Screenshot access not allowed yet"
     }
 
     // ---------- UI helpers ----------

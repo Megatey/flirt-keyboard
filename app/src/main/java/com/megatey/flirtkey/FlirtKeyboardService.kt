@@ -2,10 +2,13 @@ package com.megatey.flirtkey
 
 import android.annotation.SuppressLint
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -29,8 +32,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -85,11 +91,16 @@ class FlirtKeyboardService : InputMethodService() {
     private lateinit var wordStrip: LinearLayout
     private lateinit var aiToggle: TextView
     private val wordSlots = arrayOfNulls<TextView>(3)
+    private val slotActions = arrayOfNulls<(() -> Unit)>(3)
+    private lateinit var clipBtn: TextView
 
     private var shift = Shift.OFF
     private var symbols = false
     private var symbolsPage2 = false
     private var emojiMode = false
+    private var clipMode = false
+    /** Emoji or clipboard panel is showing in place of the letters. */
+    private val overlay: Boolean get() = emojiMode || clipMode
     private var emojiCat = 0 // -1 = recent
     private var requestId = 0
 
@@ -119,6 +130,13 @@ class FlirtKeyboardService : InputMethodService() {
     private var popupText: TextView? = null
     private val hidePopup = Runnable { popup?.dismiss() }
 
+    // Clipboard
+    private var screenshots: ScreenshotWatcher? = null
+    private var freshClip: ClipHistory.Item? = null   // just copied: offered in the word bar
+    private var freshClipTime = 0L
+    private val thumbs = HashMap<String, Bitmap>()
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClipboard(true) }
+
     private val letterRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
     private val symbolRows = listOf("1234567890", "@#₦&_-+()/", "*\"':;!?")
     private val symbolRows2 = listOf("~`|•√π÷×¶∆", "£€$¢^°={}\\", "%©®™✓[]<>")
@@ -137,10 +155,15 @@ class FlirtKeyboardService : InputMethodService() {
         } catch (_: Exception) { null }
         audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         WordPredictor.load(this)
+        try { clipboard().addPrimaryClipChangedListener(clipListener) } catch (_: Exception) {}
+        screenshots = ScreenshotWatcher(this) { onScreenshot(it) }
+        if (Prefs.screenshotClips(this)) screenshots?.start()
     }
 
     override fun onDestroy() {
         WordPredictor.save()
+        try { clipboard().removePrimaryClipChangedListener(clipListener) } catch (_: Exception) {}
+        screenshots?.stop()
         super.onDestroy()
     }
 
@@ -264,6 +287,8 @@ class FlirtKeyboardService : InputMethodService() {
         wordsOn = Prefs.wordSuggest(this)
         wordsAllowed = suggestionsAllowed(info)
         WordPredictor.load(this)
+        if (Prefs.screenshotClips(this)) screenshots?.start() else screenshots?.stop()
+        captureClipboard(false)
 
         // Theme or layout changed in settings: rebuild the keyboard.
         if (::keysArea.isInitialized && styleKey() != builtStyle) setInputView(onCreateInputView())
@@ -272,6 +297,7 @@ class FlirtKeyboardService : InputMethodService() {
             symbols = false
             symbolsPage2 = false
             emojiMode = false
+            clipMode = false
             hintMode = false
             hintText.setLength(0)
             hidePanel()
@@ -394,7 +420,7 @@ class FlirtKeyboardService : InputMethodService() {
 
         // Always keep a copy on the clipboard in case the app doesn't accept shared text.
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("FlirtKey request", prompt))
+        cm.setPrimaryClip(ClipData.newPlainText(LABEL_REQUEST, prompt))
 
         val share = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -559,14 +585,24 @@ class FlirtKeyboardService : InputMethodService() {
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(4), 0, dp(4), 0)
                 background = pressable(Color.TRANSPARENT, 8)
-                setOnClickListener { v ->
-                    val w = (v as TextView).text?.toString().orEmpty()
-                    if (w.isNotEmpty()) { keyFeedback(AudioManager.FX_KEYPRESS_STANDARD); pickWord(w) }
+                setOnClickListener {
+                    val action = slotActions[i] ?: return@setOnClickListener
+                    keyFeedback(AudioManager.FX_KEYPRESS_STANDARD)
+                    action()
                 }
             }
             wordSlots[i] = slot
             strip.addView(slot, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
+
+        clipBtn = TextView(this).apply {
+            text = "📋"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            background = pressable(Color.TRANSPARENT, 17)
+            setOnClickListener { it.haptic(); openClipboard() }
+        }
+        strip.addView(clipBtn, LinearLayout.LayoutParams(dp(44), dp(34)).apply { marginStart = dp(2) })
         return strip
     }
 
@@ -598,21 +634,37 @@ class FlirtKeyboardService : InputMethodService() {
 
     private fun updateWords() {
         if (!::wordStrip.isInitialized) return
-        if (emojiMode) { wordStrip.visibility = View.GONE; return }
+        if (overlay) { wordStrip.visibility = View.GONE; return }
         wordStrip.visibility = View.VISIBLE
         var list: List<String> = emptyList()
+        var cur = ""
         if (wordsOn && (wordsAllowed || hintMode) && !symbols) {
-            val (prev, cur) = splitWords(textBeforeCursor())
-            list = WordPredictor.suggest(prev, cur, 3)
+            val split = splitWords(textBeforeCursor())
+            cur = split.second
+            list = WordPredictor.suggest(split.first, cur, 3)
             if (cur.isEmpty() && shift != Shift.OFF) list = list.map { w -> w.replaceFirstChar { it.uppercase() } }
+        }
+        // Something just copied: offer it in the middle, like Gboard.
+        val fresh = freshClip?.takeIf {
+            !hintMode && cur.isEmpty() && System.currentTimeMillis() - freshClipTime < 90_000
         }
         // Best word in the middle, like most keyboards.
         val order = listOf(1, 0, 2)
         for (s in 0 until 3) {
             val slot = wordSlots[s] ?: continue
+            if (s == 1 && fresh != null) {
+                slot.text = if (fresh.isImage) "🖼 Paste screenshot" else "📋 " + fresh.text.replace('\n', ' ').trim()
+                slot.setTypeface(null, Typeface.BOLD)
+                slot.background = rounded(t.keySpecial, 10)
+                slotActions[s] = { freshClip = null; pasteClip(fresh) }
+                slot.isClickable = true
+                continue
+            }
+            slot.background = pressable(Color.TRANSPARENT, 8)
             val w = list.getOrNull(order[s]).orEmpty()
             slot.text = w
             slot.setTypeface(null, if (s == 1) Typeface.BOLD else Typeface.NORMAL)
+            slotActions[s] = if (w.isNotEmpty()) ({ pickWord(w) }) else null
             slot.isClickable = w.isNotEmpty()
         }
     }
@@ -646,6 +698,7 @@ class FlirtKeyboardService : InputMethodService() {
     private fun renderKeys() {
         keysArea.removeAllViews()
         if (emojiMode) { renderEmoji(); return }
+        if (clipMode) { renderClipboard(); return }
         val rows = when {
             !symbols -> letterRows
             symbolsPage2 -> symbolRows2
@@ -838,6 +891,7 @@ class FlirtKeyboardService : InputMethodService() {
     // ---------- Emoji ----------
 
     private fun openEmoji() {
+        clipMode = false
         emojiMode = true
         emojiCat = if (Prefs.recentEmojis(this).isNotEmpty()) -1 else 0
         renderKeys()
@@ -922,6 +976,247 @@ class FlirtKeyboardService : InputMethodService() {
         keysArea.addView(bottom)
     }
 
+    // ---------- Clipboard ----------
+
+    private fun clipboard() = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+    /** Saves newly copied text into the history. [live] = the clipboard just changed. */
+    private fun captureClipboard(live: Boolean) {
+        if (!Prefs.clipHistory(this)) return
+        val clip = try { clipboard().primaryClip } catch (_: Exception) { null } ?: return
+        if (clip.itemCount == 0) return
+        val desc = clip.description
+        val label = desc.label?.toString()
+        if (label == LABEL_REQUEST || label == LABEL_SCREENSHOT) return
+        if (desc.hasMimeType("image/*")) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            desc.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true) return // passwords etc.
+        val text = clip.getItemAt(0).text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        if (ClipHistory.add(this, text)) {
+            val stamp = if (live) System.currentTimeMillis() else desc.timestamp
+            if (System.currentTimeMillis() - stamp < 90_000) {
+                freshClip = ClipHistory.items(this).firstOrNull()
+                freshClipTime = stamp
+            }
+            if (clipMode) renderKeys() else updateWords()
+        }
+    }
+
+    private fun onScreenshot(fileName: String) {
+        if (!Prefs.screenshotClips(this)) return
+        ClipHistory.addImage(this, fileName)
+        val item = ClipHistory.items(this).firstOrNull { it.image == fileName } ?: return
+        copyImageToClipboard(item)
+        freshClip = item
+        freshClipTime = System.currentTimeMillis()
+        if (clipMode && ::keysArea.isInitialized) renderKeys() else updateWords()
+    }
+
+    private fun imageMime(item: ClipHistory.Item) =
+        if (item.image.orEmpty().endsWith(".jpg")) "image/jpeg" else "image/png"
+
+    /** Puts the screenshot on the phone's clipboard so long-press → Paste works in any app. */
+    private fun copyImageToClipboard(item: ClipHistory.Item) {
+        val name = item.image ?: return
+        val uri = ClipFileProvider.uriFor(this, name)
+        try {
+            val clip = ClipData(LABEL_SCREENSHOT, arrayOf(imageMime(item)), ClipData.Item(uri))
+            clipboard().setPrimaryClip(clip)
+        } catch (_: Exception) {}
+    }
+
+    private fun pasteClip(item: ClipHistory.Item) {
+        if (item.isImage) { pasteImage(item); return }
+        if (hintMode) {
+            hintText.append(item.text)
+            showHintPanel()
+            updateWords()
+            return
+        }
+        currentInputConnection?.commitText(item.text, 1)
+        if (clipMode) closeClipboard()
+        scheduleLive()
+        updateWords()
+    }
+
+    /** Sends the screenshot straight into the app (WhatsApp etc.) if it accepts pictures from keyboards. */
+    private fun pasteImage(item: ClipHistory.Item) {
+        val name = item.image ?: return
+        val ic = currentInputConnection
+        val mime = imageMime(item)
+        val accepted = currentInputEditorInfo?.contentMimeTypes
+            ?.any { ClipDescription.compareMimeTypes(mime, it) } == true
+        if (ic != null && accepted && !hintMode) {
+            val uri = ClipFileProvider.uriFor(this, name)
+            val info = InputContentInfo(uri, ClipDescription("Screenshot", arrayOf(mime)), null)
+            val ok = try {
+                ic.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
+            } catch (_: Exception) { false }
+            if (ok) {
+                if (clipMode) closeClipboard()
+                return
+            }
+        }
+        // App doesn't take pictures from keyboards: use the normal Paste instead.
+        copyImageToClipboard(item)
+        if (clipMode) closeClipboard()
+        showStatus("This box doesn't take pictures from keyboards. The screenshot is copied: long-press the message box and tap Paste (or use 📎 → Gallery).", null)
+    }
+
+    private fun openClipboard() {
+        emojiMode = false
+        clipMode = true
+        renderKeys()
+        updateWords()
+    }
+
+    private fun closeClipboard() {
+        clipMode = false
+        renderKeys()
+        autoShift()
+        updateWords()
+    }
+
+    private fun thumbnail(item: ClipHistory.Item): Bitmap? {
+        val name = item.image ?: return null
+        thumbs[name]?.let { return it }
+        val f = ClipHistory.imageFile(this, item) ?: return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 240) sample *= 2
+            val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            if (bmp != null) thumbs[name] = bmp
+            bmp
+        } catch (_: Exception) { null }
+    }
+
+    private fun renderClipboard() {
+        val numRow = Prefs.numberRow(this)
+        val lettersH = 4 * (rowH + 6) + (if (numRow) numRowH + 6 else 0) + stripH
+        val headH = 40
+        val bottomH = rowH + 6
+        val listH = lettersH - headH - bottomH
+
+        // Header
+        val head = newRow().apply { setPadding(dp(6), 0, dp(2), 0) }
+        head.addView(TextView(this).apply {
+            text = "📋 Clipboard"
+            setTextColor(t.text)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, dp(headH - 6), 1f))
+        if (Prefs.screenshotClips(this) && !ScreenshotWatcher.hasPermission(this)) {
+            head.addView(smallButton("🖼 Allow screenshots") { openSettings() })
+        }
+        head.addView(smallButton("Clear") {
+            ClipHistory.clear(this)
+            thumbs.clear()
+            freshClip = null
+            renderKeys()
+        })
+        keysArea.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(headH)))
+
+        // Items, two per row
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val items = if (Prefs.clipHistory(this)) ClipHistory.items(this) else emptyList()
+        if (items.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = when {
+                    !Prefs.clipHistory(this@FlirtKeyboardService) ->
+                        "Clipboard history is off. Turn it on in the FlirtKey app."
+                    else -> "Text you copy and screenshots you take will show here.\nLong-press the message box and tap Paste works too."
+                }
+                setTextColor(t.subText)
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(28), dp(16), 0)
+            })
+        }
+        items.chunked(2).forEach { pair ->
+            val row = newRow().apply { gravity = Gravity.TOP }
+            for (item in pair) row.addView(clipCard(item), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            })
+            if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
+            list.addView(row)
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list)
+        }
+        keysArea.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(listH)))
+
+        // Bottom row
+        val bottom = newRow()
+        bottom.addView(specialKey("ABC", 1.5f) { closeClipboard() })
+        bottom.addView(spaceKey(5f))
+        bottom.addView(backspaceKey(1.5f))
+        bottom.addView(specialKey("⏎", 1.5f, bgColor = t.enter, textColor = Color.WHITE,
+            fx = AudioManager.FX_KEYPRESS_RETURN) { enter() })
+        keysArea.addView(bottom)
+    }
+
+    private fun clipCard(item: ClipHistory.Item): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = pressable(t.card, 10)
+            setPadding(dp(8), dp(6), dp(2), dp(6))
+            onPress(this, null, AudioManager.FX_KEYPRESS_STANDARD)
+            setOnClickListener { pasteClip(item) }
+        }
+        val content: View = if (item.isImage) {
+            ImageView(this).apply {
+                setImageBitmap(thumbnail(item))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                isClickable = false
+            }
+        } else {
+            TextView(this).apply {
+                text = item.text
+                setTextColor(t.text)
+                textSize = 13f
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+            }
+        }
+        card.addView(content, LinearLayout.LayoutParams(
+            0, if (item.isImage) dp(84) else ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        actions.addView(TextView(this).apply {
+            text = "📌"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            alpha = if (item.pinned) 1f else 0.35f
+            setOnClickListener { it.haptic(); ClipHistory.togglePin(this@FlirtKeyboardService, item); renderKeys() }
+        }, LinearLayout.LayoutParams(dp(30), dp(28)))
+        actions.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTextColor(t.subText)
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                it.haptic()
+                item.image?.let { n -> thumbs.remove(n) }
+                if (freshClip?.key == item.key) freshClip = null
+                ClipHistory.remove(this@FlirtKeyboardService, item)
+                renderKeys()
+            }
+        }, LinearLayout.LayoutParams(dp(30), dp(28)))
+        card.addView(actions)
+        return card
+    }
+
+    private fun openSettings() {
+        try {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {}
+    }
+
     // ---------- Key feedback ----------
 
     private fun keyFeedback(fx: Int) {
@@ -984,7 +1279,8 @@ class FlirtKeyboardService : InputMethodService() {
     private fun startHint() {
         hintMode = true
         clearLive()
-        if (emojiMode) emojiMode = false
+        emojiMode = false
+        clipMode = false
         if (shift != Shift.LOCK) shift = Shift.ONCE
         renderKeys()
         updateHintButton()
@@ -1150,7 +1446,7 @@ class FlirtKeyboardService : InputMethodService() {
     }
 
     private fun autoShift() {
-        if (!::keysArea.isInitialized || symbols || emojiMode || shift == Shift.LOCK || hintMode) return
+        if (!::keysArea.isInitialized || symbols || overlay || shift == Shift.LOCK || hintMode) return
         val ic = currentInputConnection ?: return
         val ei = currentInputEditorInfo ?: return
         val caps = ic.getCursorCapsMode(ei.inputType) != 0
@@ -1231,5 +1527,7 @@ class FlirtKeyboardService : InputMethodService() {
 
     companion object {
         private fun c(hex: String) = Color.parseColor(hex)
+        private const val LABEL_REQUEST = "FlirtKey request"
+        private const val LABEL_SCREENSHOT = "FlirtKey screenshot"
     }
 }
