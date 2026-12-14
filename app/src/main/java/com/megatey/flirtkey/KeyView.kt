@@ -13,13 +13,13 @@ import kotlin.math.max
 
 /** A key with an optional small symbol in its top-right corner. */
 class KeyView(ctx: Context) : TextView(ctx) {
-    var hint: String? = null
+    var cornerHint: String? = null
     var hintColor: Int = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val h = hint ?: return
+        val h = cornerHint ?: return
         paint.color = hintColor
         paint.textSize = textSize * 0.48f
         canvas.drawText(h, width - textSize * 0.32f, paint.textSize * 1.25f, paint)

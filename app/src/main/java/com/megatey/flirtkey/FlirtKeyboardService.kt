@@ -134,7 +134,7 @@ class FlirtKeyboardService : InputMethodService() {
     private var toolsMode = false
     private var editMode = false
     /** A panel (emoji, clipboard, toolbar, editing) is showing in place of the letters. */
-    private val overlay: Boolean get() = emojiMode || clipMode || toolsMode || editMode
+    private val panelOpen: Boolean get() = emojiMode || clipMode || toolsMode || editMode
     private var emojiCat = 0 // -1 = recent
     private var requestId = 0
 
@@ -146,7 +146,7 @@ class FlirtKeyboardService : InputMethodService() {
     private var liveRequestId = 0
     private var lastLiveDraft = ""
     private val liveRunnable = Runnable { runLiveSuggest() }
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     // Feel settings (read when the keyboard opens)
     private var vibrateOn = true
@@ -446,7 +446,7 @@ class FlirtKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
-        handler.removeCallbacks(hidePopup)
+        mainHandler.removeCallbacks(hidePopup)
         popup?.dismiss()
         altPopup?.dismiss()
         WordPredictor.save()
@@ -774,7 +774,7 @@ class FlirtKeyboardService : InputMethodService() {
     private fun updateWords() {
         if (!::wordStrip.isInitialized) return
         styleToolsBtn()
-        if (overlay) { wordStrip.visibility = View.GONE; return }
+        if (panelOpen) { wordStrip.visibility = View.GONE; return }
         wordStrip.visibility = View.VISIBLE
         val before = textBeforeCursor()
 
@@ -995,7 +995,7 @@ class FlirtKeyboardService : InputMethodService() {
     ): TextView {
         val shown = shifted(ch)
         val key = keyView(shown, weight, if (special) t.keySpecial else t.key, height)
-        if (hintsOn) key.hint = hint
+        if (hintsOn) key.cornerHint = hint
         if (!symbols && ch.length == 1 && ch[0].isLetter()) letterKeys.add(ch[0].lowercaseChar() to key)
         attachKeyTouch(key, shown, alts?.map { if (it.length == 1 && it[0].isLetter()) shifted(it) else it })
         key.setOnClickListener { typeChar(shown) }
@@ -1018,15 +1018,15 @@ class FlirtKeyboardService : InputMethodService() {
                     showKeyPopup(view, bubble)
                     pressedKey = view
                     pressedAlts = alts
-                    handler.removeCallbacks(longPressRunnable)
-                    if (!alts.isNullOrEmpty()) handler.postDelayed(longPressRunnable, longPressMs)
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!alts.isNullOrEmpty()) mainHandler.postDelayed(longPressRunnable, longPressMs)
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (altPopup != null && view === pressedKey) { moveAltSelection(ev.rawX); true } else false
                 }
                 MotionEvent.ACTION_UP -> {
-                    handler.removeCallbacks(longPressRunnable)
+                    mainHandler.removeCallbacks(longPressRunnable)
                     hideKeyPopupSoon()
                     if (altPopup != null && view === pressedKey) {
                         val pick = altOptions.getOrNull(altIndex)
@@ -1039,7 +1039,7 @@ class FlirtKeyboardService : InputMethodService() {
                     } else false
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    handler.removeCallbacks(longPressRunnable)
+                    mainHandler.removeCallbacks(longPressRunnable)
                     hideKeyPopupSoon()
                     if (view === pressedKey) { dismissAlt(); pressedKey = null }
                     false
@@ -1074,13 +1074,13 @@ class FlirtKeyboardService : InputMethodService() {
                     downX = ev.x
                     moved = false
                     longDone = false
-                    handler.postDelayed(hold, 650)
+                    mainHandler.postDelayed(hold, 650)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val step = dp(14).toFloat()
                     val n = ((ev.x - downX) / step).toInt()
                     if (n != 0) {
-                        if (!moved) handler.removeCallbacks(hold)
+                        if (!moved) mainHandler.removeCallbacks(hold)
                         moved = true
                         moveCursor(n)
                         downX += n * step
@@ -1088,12 +1088,12 @@ class FlirtKeyboardService : InputMethodService() {
                 }
                 MotionEvent.ACTION_UP -> {
                     v.isPressed = false
-                    handler.removeCallbacks(hold)
+                    mainHandler.removeCallbacks(hold)
                     if (!moved && !longDone) commit(" ")
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
-                    handler.removeCallbacks(hold)
+                    mainHandler.removeCallbacks(hold)
                 }
             }
             true
@@ -1135,7 +1135,7 @@ class FlirtKeyboardService : InputMethodService() {
             override fun run() {
                 repeats++
                 if (repeats > 12) deleteWord() else deleteOne()
-                handler.postDelayed(this, if (repeats > 12) 180 else 60)
+                mainHandler.postDelayed(this, if (repeats > 12) 180 else 60)
             }
         }
         key.setOnTouchListener { v, ev ->
@@ -1148,18 +1148,18 @@ class FlirtKeyboardService : InputMethodService() {
                     repeats = 0
                     if (!undoAutocorrect()) {
                         deleteOne()
-                        handler.postDelayed(repeater, 400)
+                        mainHandler.postDelayed(repeater, 400)
                     }
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!swipeDel && startX - ev.x > dp(36)) {
                         swipeDel = true
-                        handler.removeCallbacks(repeater)
+                        mainHandler.removeCallbacks(repeater)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     v.isPressed = false
-                    handler.removeCallbacks(repeater)
+                    mainHandler.removeCallbacks(repeater)
                     if (swipeDel) {
                         val n = 1 + ((startX - ev.x - dp(36)) / dp(60)).toInt().coerceAtLeast(0)
                         repeat(n.coerceAtMost(8)) { deleteWord() }
@@ -1169,7 +1169,7 @@ class FlirtKeyboardService : InputMethodService() {
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
-                    handler.removeCallbacks(repeater)
+                    mainHandler.removeCallbacks(repeater)
                 }
             }
             true
@@ -1364,7 +1364,7 @@ class FlirtKeyboardService : InputMethodService() {
                     trail.reset()
                     startX = ev.x
                     startY = ev.y
-                    tracking = typingMode != Prefs.TYPING_TAP && !overlay && !symbols && letterAt(ev.x, ev.y) != null
+                    tracking = typingMode != Prefs.TYPING_TAP && !panelOpen && !symbols && letterAt(ev.x, ev.y) != null
                     if (tracking) addPoint(ev.x, ev.y)
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1376,8 +1376,8 @@ class FlirtKeyboardService : InputMethodService() {
                     if (d > slop) {
                         tracking = false
                         swiping = true
-                        handler.removeCallbacks(longPressRunnable)
-                        handler.removeCallbacks(hidePopup)
+                        this@FlirtKeyboardService.mainHandler.removeCallbacks(longPressRunnable)
+                        this@FlirtKeyboardService.mainHandler.removeCallbacks(hidePopup)
                         popup?.dismiss()
                         return true
                     }
@@ -1853,7 +1853,7 @@ class FlirtKeyboardService : InputMethodService() {
         editMode = which == "edit"
         if (!editMode) editSelecting = false
         renderKeys()
-        if (!overlay) autoShift()
+        if (!panelOpen) autoShift()
         updateWords()
     }
 
@@ -2009,7 +2009,7 @@ class FlirtKeyboardService : InputMethodService() {
         val repeater = object : Runnable {
             override fun run() {
                 action()
-                handler.postDelayed(this, 70)
+                mainHandler.postDelayed(this, 70)
             }
         }
         key.setOnTouchListener { v, ev ->
@@ -2018,11 +2018,11 @@ class FlirtKeyboardService : InputMethodService() {
                     v.isPressed = true
                     keyFeedback(AudioManager.FX_KEYPRESS_STANDARD)
                     action()
-                    handler.postDelayed(repeater, 400)
+                    mainHandler.postDelayed(repeater, 400)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
-                    handler.removeCallbacks(repeater)
+                    mainHandler.removeCallbacks(repeater)
                 }
             }
             true
@@ -2152,7 +2152,7 @@ class FlirtKeyboardService : InputMethodService() {
         val v = pressedKey
         val a = pressedAlts
         if (v != null && !a.isNullOrEmpty()) {
-            handler.removeCallbacks(hidePopup)
+            mainHandler.removeCallbacks(hidePopup)
             popup?.dismiss()
             showAltPopup(v, a)
         }
@@ -2246,7 +2246,7 @@ class FlirtKeyboardService : InputMethodService() {
 
     private fun showKeyPopup(key: View, label: String) {
         if (!popupOn || key.width == 0) return
-        handler.removeCallbacks(hidePopup)
+        mainHandler.removeCallbacks(hidePopup)
         val tv = popupText ?: TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 28f
@@ -2281,8 +2281,8 @@ class FlirtKeyboardService : InputMethodService() {
     }
 
     private fun hideKeyPopupSoon(delay: Long = 70) {
-        handler.removeCallbacks(hidePopup)
-        handler.postDelayed(hidePopup, delay)
+        mainHandler.removeCallbacks(hidePopup)
+        mainHandler.postDelayed(hidePopup, delay)
     }
 
     // ---------- Hint ----------
@@ -2359,13 +2359,13 @@ class FlirtKeyboardService : InputMethodService() {
     // ---------- Live suggestions while typing ----------
 
     private fun scheduleLive() {
-        handler.removeCallbacks(liveRunnable)
+        mainHandler.removeCallbacks(liveRunnable)
         if (!Prefs.liveSuggest(this) || hintMode) return
-        handler.postDelayed(liveRunnable, 1500)
+        mainHandler.postDelayed(liveRunnable, 1500)
     }
 
     private fun clearLive() {
-        handler.removeCallbacks(liveRunnable)
+        mainHandler.removeCallbacks(liveRunnable)
         liveRequestId++
         lastLiveDraft = ""
         if (::liveRow.isInitialized) {
@@ -2459,7 +2459,7 @@ class FlirtKeyboardService : InputMethodService() {
     }
 
     private fun autoShift() {
-        if (!::keysArea.isInitialized || symbols || overlay || shift == Shift.LOCK || hintMode) return
+        if (!::keysArea.isInitialized || symbols || panelOpen || shift == Shift.LOCK || hintMode) return
         val ic = currentInputConnection ?: return
         val ei = currentInputEditorInfo ?: return
         val caps = ic.getCursorCapsMode(ei.inputType) != 0
