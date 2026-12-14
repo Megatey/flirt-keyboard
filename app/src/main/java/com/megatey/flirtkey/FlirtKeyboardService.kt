@@ -16,6 +16,7 @@ import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.inputmethodservice.InputMethodService
@@ -879,6 +880,9 @@ class FlirtKeyboardService : InputMethodService() {
     private fun renderKeys() {
         keysArea.removeAllViews()
         letterKeys.clear()
+        shiftKeyView = null
+        heldKey = null
+        heldDone = true
         dismissAlt()
         when {
             emojiMode -> { renderEmoji(); return }
@@ -904,12 +908,13 @@ class FlirtKeyboardService : InputMethodService() {
                 symbolsPage2 = !symbolsPage2; renderKeys()
             })
         } else {
-            val label = when (shift) { Shift.OFF -> "⇧"; Shift.ONCE -> "⬆"; Shift.LOCK -> "⇪" }
-            r3.addView(specialKey(label, 1.5f, bgColor = if (shift == Shift.LOCK) t.chipSelected else t.keySpecial) {
+            val shiftKey = specialKey("⇧", 1.5f) {
                 shift = when (shift) { Shift.OFF -> Shift.ONCE; Shift.ONCE -> Shift.LOCK; Shift.LOCK -> Shift.OFF }
-                renderKeys()
+                refreshShift()
                 updateWords()
-            })
+            }
+            shiftKeyView = shiftKey
+            r3.addView(shiftKey)
         }
         rows[2].forEachIndexed { i, ch -> r3.addView(letterKey(ch, 2, i, 1f, rowH)) }
         r3.addView(backspaceKey(1.5f))
@@ -928,6 +933,7 @@ class FlirtKeyboardService : InputMethodService() {
         r4.addView(specialKey("⏎", 1.4f, bgColor = t.enter, textColor = Color.WHITE,
             fx = AudioManager.FX_KEYPRESS_RETURN) { enter() })
         keysArea.addView(r4)
+        refreshShift()
     }
 
     private fun sidePad(row: String) = if (row.length == 9) 0.5f else 0f
@@ -940,12 +946,20 @@ class FlirtKeyboardService : InputMethodService() {
     /** A row of keys. [rowIndex] is 0–2 for letter rows (for hints and accents), -1 otherwise. */
     private fun charRow(chars: String, sidePad: Float, height: Int, rowIndex: Int): LinearLayout {
         val row = newRow()
-        if (sidePad > 0) row.addView(View(this), LinearLayout.LayoutParams(0, dp(height), sidePad))
-        chars.forEachIndexed { i, ch ->
-            row.addView(if (rowIndex >= 0) letterKey(ch, rowIndex, i, 1f, height) else charKey(ch.toString(), 1f, height))
+        val keys = chars.mapIndexed { i, ch ->
+            if (rowIndex >= 0) letterKey(ch, rowIndex, i, 1f, height) else charKey(ch.toString(), 1f, height)
         }
-        if (sidePad > 0) row.addView(View(this), LinearLayout.LayoutParams(0, dp(height), sidePad))
+        if (sidePad > 0) row.addView(edgeSpacer(keys.first(), sidePad, height))
+        keys.forEach { row.addView(it) }
+        if (sidePad > 0) row.addView(edgeSpacer(keys.last(), sidePad, height))
         return row
+    }
+
+    /** The half-key space at the end of a row: touching it presses the nearest key, so nothing is missed. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun edgeSpacer(key: View, weight: Float, height: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(0, dp(height + 6), weight)
+        setOnTouchListener { _, ev -> key.dispatchTouchEvent(ev); true }
     }
 
     private fun letterKey(ch: Char, row: Int, index: Int, weight: Float, height: Int): TextView {
@@ -957,17 +971,19 @@ class FlirtKeyboardService : InputMethodService() {
         )
     }
 
+    /** Key background with the gap drawn inside it, so the gap between keys still counts as a touch. */
+    private fun keyBg(color: Int): Drawable = InsetDrawable(pressable(color, 7), dp(3))
+
     private fun keyView(label: String, weight: Float, bgColor: Int, height: Int = rowH, textColor: Int = t.text): KeyView =
         KeyView(this).apply {
             text = label
             setTextColor(textColor)
             hintColor = t.subText
+            insetPx = dp(3)
             textSize = if (label.length > 1 && !isEmoji(label)) 14f else if (height < rowH) 18f else 22f
             gravity = Gravity.CENTER
-            background = pressable(bgColor, 7)
-            layoutParams = LinearLayout.LayoutParams(0, dp(height), weight).apply {
-                setMargins(dp(3), dp(3), dp(3), dp(3))
-            }
+            background = keyBg(bgColor)
+            layoutParams = LinearLayout.LayoutParams(0, dp(height + 6), weight)
         }
 
     private fun isEmoji(s: String) = s.codePointAt(0) > 0x2100
@@ -993,67 +1009,99 @@ class FlirtKeyboardService : InputMethodService() {
         ch: String, weight: Float, height: Int = rowH, special: Boolean = false,
         hint: String? = null, alts: List<String>? = null
     ): TextView {
-        val shown = shifted(ch)
-        val key = keyView(shown, weight, if (special) t.keySpecial else t.key, height)
+        val key = keyView(shifted(ch), weight, if (special) t.keySpecial else t.key, height)
         if (hintsOn) key.cornerHint = hint
         if (!symbols && ch.length == 1 && ch[0].isLetter()) letterKeys.add(ch[0].lowercaseChar() to key)
-        attachKeyTouch(key, shown, alts?.map { if (it.length == 1 && it[0].isLetter()) shifted(it) else it })
-        key.setOnClickListener { typeChar(shown) }
+        attachKeyTouch(key, ch, alts)
         return key
     }
 
     private fun typeChar(s: String) {
         Stats.add(Stats.KEYS)
         commit(s)
-        if (shift == Shift.ONCE && !symbols) { shift = Shift.OFF; renderKeys(); updateWords() }
+        if (shift == Shift.ONCE && !symbols) { shift = Shift.OFF; refreshShift(); updateWords() }
     }
 
-    /** Feedback, the letter bubble, and long-press for accents and symbols (slide to choose). */
+    /** The letter key currently held down, typed when it's released (or when the next key is pressed). */
+    private var heldKey: View? = null
+    private var heldChar = ""
+    private var heldDone = true
+
+    /**
+     * Letters type when your finger lifts, even if it slid a little off the key.
+     * Pressing the next key before lifting the last one types the last one straight away,
+     * so fast typing never drops a letter. Hold for accents and symbols (slide to choose).
+     */
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachKeyTouch(key: View, bubble: String, alts: List<String>?) {
+    private fun attachKeyTouch(key: View, ch: String, alts: List<String>?) {
         key.setOnTouchListener { view, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // A new key while the previous one is still down: type the previous one now.
+                    if (!heldDone && heldKey !== view) {
+                        heldDone = true
+                        heldKey?.isPressed = false
+                        dismissAlt()
+                        typeChar(shifted(heldChar))
+                    }
+                    view.isPressed = true
                     keyFeedback(AudioManager.FX_KEYPRESS_STANDARD)
-                    showKeyPopup(view, bubble)
+                    showKeyPopup(view, shifted(ch))
+                    heldKey = view
+                    heldChar = ch
+                    heldDone = false
                     pressedKey = view
-                    pressedAlts = alts
+                    pressedAlts = alts?.map { if (it.length == 1 && it[0].isLetter()) shifted(it) else it }
                     mainHandler.removeCallbacks(longPressRunnable)
                     if (!alts.isNullOrEmpty()) mainHandler.postDelayed(longPressRunnable, longPressMs)
-                    false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (altPopup != null && view === pressedKey) { moveAltSelection(ev.rawX); true } else false
+                    if (altPopup != null && view === pressedKey) moveAltSelection(ev.rawX)
                 }
                 MotionEvent.ACTION_UP -> {
-                    mainHandler.removeCallbacks(longPressRunnable)
+                    view.isPressed = false
                     hideKeyPopupSoon()
-                    if (altPopup != null && view === pressedKey) {
-                        val pick = altOptions.getOrNull(altIndex)
-                        dismissAlt()
-                        cancelTouch(view, ev)
-                        view.isPressed = false
+                    if (view === heldKey && !heldDone) {
+                        heldDone = true
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        if (altPopup != null && view === pressedKey) {
+                            val pick = altOptions.getOrNull(altIndex)
+                            dismissAlt()
+                            if (pick != null) typeChar(pick)
+                        } else {
+                            typeChar(shifted(ch))
+                        }
                         pressedKey = null
-                        if (pick != null) typeChar(pick)
-                        true
-                    } else false
+                    }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    mainHandler.removeCallbacks(longPressRunnable)
+                    // A swipe took over: the swipe decides what to type.
+                    view.isPressed = false
                     hideKeyPopupSoon()
-                    if (view === pressedKey) { dismissAlt(); pressedKey = null }
-                    false
+                    if (view === heldKey) {
+                        heldDone = true
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        dismissAlt()
+                        pressedKey = null
+                    }
                 }
-                else -> false
             }
+            true
         }
     }
 
-    private fun cancelTouch(view: View, ev: MotionEvent) {
-        val c = MotionEvent.obtain(ev)
-        c.action = MotionEvent.ACTION_CANCEL
-        view.onTouchEvent(c)
-        c.recycle()
+    /** Updates letter case and the shift key in place, without rebuilding (rebuilding mid-typing dropped taps). */
+    private var shiftKeyView: TextView? = null
+
+    private fun refreshShift() {
+        if (!::keysArea.isInitialized) return
+        if (panelOpen || symbols) return
+        for ((c, v) in letterKeys) (v as? TextView)?.text = shifted(c.toString())
+        shiftKeyView?.let {
+            it.text = when (shift) { Shift.OFF -> "⇧"; Shift.ONCE -> "⬆"; Shift.LOCK -> "⇪" }
+            it.background = keyBg(if (shift == Shift.LOCK) t.chipSelected else t.keySpecial)
+            it.setTextColor(if (shift == Shift.LOCK) Color.WHITE else t.text)
+        }
     }
 
     /** Space bar: tap for space, slide left/right to move the cursor, hold to change keyboard. */
@@ -1118,10 +1166,29 @@ class FlirtKeyboardService : InputMethodService() {
         fx: Int = AudioManager.FX_KEYPRESS_STANDARD,
         onLong: (() -> Unit)? = null,
         onClick: () -> Unit
-    ): TextView = keyView(label, weight, bgColor, textColor = textColor).apply {
-        onPress(this, null, fx)
-        setOnClickListener { onClick() }
-        if (onLong != null) setOnLongClickListener { onLong(); true }
+    ): TextView = keyView(label, weight, bgColor, textColor = textColor).also { key ->
+        var longDone = false
+        val hold = Runnable { longDone = true; vibrate(); onLong?.invoke() }
+        key.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    keyFeedback(fx)
+                    longDone = false
+                    if (onLong != null) mainHandler.postDelayed(hold, 500)
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    mainHandler.removeCallbacks(hold)
+                    if (!longDone) onClick()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    mainHandler.removeCallbacks(hold)
+                }
+            }
+            true
+        }
     }
 
     /** Backspace: tap, hold to repeat (speeds up to whole words), or swipe left to delete words. */
@@ -1442,7 +1509,7 @@ class FlirtKeyboardService : InputMethodService() {
 
     private fun swipeSlop(): Float {
         val w = letterKeys.firstOrNull()?.second?.width ?: 0
-        return maxOf(dp(18).toFloat(), w * 0.45f)
+        return maxOf(dp(24).toFloat(), w * 0.7f)
     }
 
     private fun finishSwipe(path: List<SwipeDecoder.P>) {
@@ -1455,11 +1522,20 @@ class FlirtKeyboardService : InputMethodService() {
             widths += b[2] - b[0]
         }
         val keyW = widths / letterKeys.size
-        val words = SwipeDecoder.decode(path, centres, keyW, { WordPredictor.wordsStartingWith(it) }, 3)
         var len = 0.0
         for (i in 1 until path.size) len += hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y)
+        // A short slide is a sloppy tap, not a swipe: type the letter it started on.
+        val start = letterAt(path.first().x, path.first().y)
+        if (len < keyW * 0.85 && start != null) {
+            typeChar(shifted(start.toString()))
+            return
+        }
         Stats.add(Stats.SWIPE_MM, (len / resources.displayMetrics.xdpi * 25.4).toLong())
-        if (words.isEmpty()) return
+        val words = SwipeDecoder.decode(path, centres, keyW, { WordPredictor.wordsStartingWith(it) }, 3)
+        if (words.isEmpty()) {
+            if (start != null && len < keyW * 2.5) typeChar(shifted(start.toString()))
+            return
+        }
         commitSwipe(words)
     }
 
@@ -1478,7 +1554,7 @@ class FlirtKeyboardService : InputMethodService() {
         if (hintMode) {
             if (hintText.isNotEmpty() && !hintText.last().isWhitespace()) hintText.append(' ')
             hintText.append(w).append(' ')
-            if (shift == Shift.ONCE) { shift = Shift.OFF; renderKeys() }
+            if (shift == Shift.ONCE) { shift = Shift.OFF; refreshShift() }
             showHintPanel()
             return
         }
@@ -1496,7 +1572,7 @@ class FlirtKeyboardService : InputMethodService() {
         Stats.add(Stats.SWIPED)
         Stats.add(Stats.WORDS)
         Stats.add(Stats.SAVED, w.length.toLong())
-        if (shift == Shift.ONCE) { shift = Shift.OFF; renderKeys() }
+        if (shift == Shift.ONCE) { shift = Shift.OFF; refreshShift() }
         scheduleLive()
         updateWords()
     }
@@ -1525,7 +1601,7 @@ class FlirtKeyboardService : InputMethodService() {
             dy > far && abs(dx) < dy -> requestHideSelf(0)
             dy < -far && abs(dx) < -dy -> {
                 shift = if (shift == Shift.OFF) Shift.ONCE else Shift.LOCK
-                renderKeys()
+                refreshShift()
                 updateWords()
             }
         }
@@ -2466,7 +2542,7 @@ class FlirtKeyboardService : InputMethodService() {
         val wanted = if (caps) Shift.ONCE else Shift.OFF
         if (wanted != shift) {
             shift = wanted
-            renderKeys()
+            refreshShift()
             updateWords()
         }
     }

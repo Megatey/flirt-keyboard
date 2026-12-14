@@ -15,6 +15,7 @@ import kotlin.math.max
 class KeyView(ctx: Context) : TextView(ctx) {
     var cornerHint: String? = null
     var hintColor: Int = 0
+    var insetPx: Int = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
 
     override fun onDraw(canvas: Canvas) {
@@ -22,7 +23,7 @@ class KeyView(ctx: Context) : TextView(ctx) {
         val h = cornerHint ?: return
         paint.color = hintColor
         paint.textSize = textSize * 0.48f
-        canvas.drawText(h, width - textSize * 0.32f, paint.textSize * 1.25f, paint)
+        canvas.drawText(h, width - insetPx - textSize * 0.32f, insetPx + paint.textSize * 1.25f, paint)
     }
 }
 

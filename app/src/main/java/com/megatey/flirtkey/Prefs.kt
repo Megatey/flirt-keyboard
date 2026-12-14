@@ -131,8 +131,8 @@ object Prefs {
     fun setLayout(ctx: Context, v: String) = sp(ctx).edit().putString("kb_layout", v).apply()
 
     /** Long-press delay in milliseconds. */
-    fun longPressMs(ctx: Context): Int = sp(ctx).getInt("kb_long_press", 350)
-    fun setLongPressMs(ctx: Context, v: Int) = sp(ctx).edit().putInt("kb_long_press", v).apply()
+    fun longPressMs(ctx: Context): Int = sp(ctx).getInt("kb_long_press_ms", 450)
+    fun setLongPressMs(ctx: Context, v: Int) = sp(ctx).edit().putInt("kb_long_press_ms", v).apply()
 
     /** Key click volume, 0–100. */
     fun soundVolume(ctx: Context): Int = sp(ctx).getInt("kb_sound_volume", 50)
