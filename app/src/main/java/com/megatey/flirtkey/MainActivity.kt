@@ -3,6 +3,8 @@ package com.megatey.flirtkey
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
@@ -44,6 +47,18 @@ class MainActivity : Activity() {
     private lateinit var clipCheck: CheckBox
     private lateinit var shotCheck: CheckBox
     private lateinit var shotStatus: TextView
+    private lateinit var typingGroup: RadioGroup
+    private lateinit var layoutGroup: RadioGroup
+    private lateinit var heightGroup: RadioGroup
+    private lateinit var trailCheck: CheckBox
+    private lateinit var autocorrectCheck: CheckBox
+    private lateinit var periodCheck: CheckBox
+    private lateinit var emojiPredictCheck: CheckBox
+    private lateinit var hintsCheck: CheckBox
+    private lateinit var longPressBar: SeekBar
+    private lateinit var volumeBar: SeekBar
+    private lateinit var strengthBar: SeekBar
+    private lateinit var statsText: TextView
 
     private val bg = Color.parseColor("#141418")
     private val card = Color.parseColor("#22222A")
@@ -151,24 +166,57 @@ class MainActivity : Activity() {
         val sk = section(col, "Keyboard look & feel")
         sk.addView(text("Theme:", 12f, sub))
         themeGroup = RadioGroup(this)
-        themeGroup.addView(radio("Classic, follows phone's dark mode", 21))
-        themeGroup.addView(radio("Classic light", 22))
-        themeGroup.addView(radio("Classic dark", 23))
-        themeGroup.addView(radio("FlirtKey pink (original)", 24))
-        themeGroup.check(when (Prefs.theme(this)) {
-            Prefs.THEME_LIGHT -> 22
-            Prefs.THEME_DARK -> 23
-            Prefs.THEME_FLIRT -> 24
-            else -> 21
-        })
+        Prefs.THEMES.forEachIndexed { i, th -> themeGroup.addView(radio(Prefs.THEME_NAMES[th] ?: th, 60 + i)) }
         sk.addView(themeGroup)
+        sk.addView(button("🖼 Use my photo as the keyboard background", outline = true) {
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_PHOTO)
+        })
+        sk.addView(text("Keyboard size:", 12f, sub).withTop(10))
+        heightGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        Prefs.KEY_HEIGHTS.forEachIndexed { i, _ -> heightGroup.addView(radio(Prefs.KEY_HEIGHT_NAMES[i], 50 + i)) }
+        sk.addView(heightGroup)
         vibrateCheck = checkBox("Vibrate on key press", Prefs.vibrate(this))
         soundCheck = checkBox("Sound on key press (follows your phone's volume and silent mode)", Prefs.sound(this))
         popupCheck = checkBox("Show the letter in a bubble when pressed", Prefs.keyPopup(this))
         wordsCheck = checkBox("Word suggestions while typing", Prefs.wordSuggest(this))
         numberRowCheck = checkBox("Number row on top", Prefs.numberRow(this))
         listOf(vibrateCheck, soundCheck, popupCheck, wordsCheck, numberRowCheck).forEach { sk.addView(it) }
-        sk.addView(text("Tip: tap ✨ at the left of the word bar to hide or show the AI buttons. Long-press the top letters for numbers, and long-press space to change keyboard.", 13f, sub).withTop(6))
+        volumeBar = slider(sk, "Key sound volume", 0, 100, Prefs.soundVolume(this), "%")
+        strengthBar = slider(sk, "Vibration strength", 0, 100, Prefs.vibrateStrength(this), "%")
+        sk.addView(text("Tip: tap ＋ at the left of the word bar for the toolbar: emoji, clipboard, text editing, translate, one-handed mode, size, themes, incognito and voice typing.", 13f, sub).withTop(6))
+
+        // Typing, SwiftKey-style
+        val st = section(col, "Typing")
+        st.addView(text("How to type:", 12f, sub))
+        typingGroup = RadioGroup(this)
+        typingGroup.addView(radio("Swipe typing: slide across the letters to write a word", 31))
+        typingGroup.addView(radio("Gestures: swipe left = delete word, down = hide keyboard, up = capital", 32))
+        typingGroup.addView(radio("Tap only", 33))
+        typingGroup.check(when (Prefs.typingMode(this)) {
+            Prefs.TYPING_GESTURES -> 32
+            Prefs.TYPING_TAP -> 33
+            else -> 31
+        })
+        st.addView(typingGroup)
+        trailCheck = checkBox("Show the swipe trail", Prefs.swipeTrail(this))
+        autocorrectCheck = checkBox("Autocorrect typos when you press space (backspace undoes it)", Prefs.autocorrect(this))
+        periodCheck = checkBox("Double-tap space for a full stop", Prefs.quickPeriod(this))
+        emojiPredictCheck = checkBox("Suggest emojis for words", Prefs.emojiPredict(this))
+        hintsCheck = checkBox("Show symbols on keys (long-press a letter for symbols and accents)", Prefs.keyHints(this))
+        listOf(trailCheck, autocorrectCheck, periodCheck, emojiPredictCheck, hintsCheck).forEach { st.addView(it) }
+        longPressBar = slider(st, "Long-press delay", 150, 1000, Prefs.longPressMs(this), " ms")
+        st.addView(text("Layout:", 12f, sub).withTop(10))
+        layoutGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        KeyLayouts.LAYOUTS.keys.forEachIndexed { i, l -> layoutGroup.addView(radio(KeyLayouts.NAMES[l] ?: l, 40 + i)) }
+        layoutGroup.check(40 + KeyLayouts.LAYOUTS.keys.indexOf(Prefs.layout(this)).coerceAtLeast(0))
+        st.addView(layoutGroup)
+        st.addView(text("Other tricks: slide on the space bar to move the cursor, swipe left from ⌫ to delete words, hold space to change keyboard.", 13f, sub).withTop(6))
+
+        // Stats
+        val ss = section(col, "Your typing stats")
+        statsText = text("", 14f, Color.WHITE)
+        ss.addView(statsText)
+        ss.addView(button("Reset stats", outline = true) { Stats.reset(this); refreshStats() })
 
         // Clipboard
         val sc = section(col, "Clipboard")
@@ -236,7 +284,74 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // The keyboard's toolbar can change these, so show the current values.
+        themeGroup.check(60 + Prefs.THEMES.indexOf(Prefs.theme(this)).coerceAtLeast(0))
+        heightGroup.check(50 + Prefs.KEY_HEIGHTS.indexOf(Prefs.keyHeight(this)).let { if (it < 0) 1 else it })
         refreshStatus()
+        refreshStats()
+    }
+
+    private fun refreshStats() {
+        fun n(k: String) = Stats.get(this, k)
+        val metres = n(Stats.SWIPE_MM) / 1000.0
+        statsText.text = buildString {
+            append("⌨️ Letters tapped: ${n(Stats.KEYS)}\n")
+            append("📝 Words typed: ${n(Stats.WORDS)}\n")
+            append("〰️ Words swiped: ${n(Stats.SWIPED)} (${String.format("%.1f", metres)} m of swiping)\n")
+            append("✅ Typos fixed: ${n(Stats.CORRECTED)}\n")
+            append("💡 Suggestions used: ${n(Stats.PREDICTED)}\n")
+            append("⚡ Keystrokes saved: ${n(Stats.SAVED)}\n")
+            append("😊 Emojis sent: ${n(Stats.EMOJIS)}")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PHOTO || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        if (savePhoto(uri)) {
+            Prefs.setTheme(this, Prefs.THEME_PHOTO)
+            themeGroup.check(60 + Prefs.THEMES.indexOf(Prefs.THEME_PHOTO))
+            Toast.makeText(this, "Photo set as your keyboard background", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Couldn't open that picture", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Saves a smaller copy of the picture for the keyboard background. */
+    private fun savePhoto(uri: Uri): Boolean = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+        val bmp = contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+        if (bmp == null) false else {
+            Prefs.photoFile(this).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            true
+        }
+    } catch (_: Exception) { false }
+
+    private fun slider(parent: LinearLayout, label: String, min: Int, max: Int, value: Int, unit: String): SeekBar {
+        val tv = text("$label: $value$unit", 14f, Color.WHITE).withTop(8)
+        parent.addView(tv)
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = (value - min).coerceIn(0, max - min)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { tv.text = "$label: ${p + min}$unit" }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        parent.addView(bar)
+        return bar
+    }
+
+    companion object {
+        private const val REQ_PHOTO = 9
     }
 
     private fun save(showToast: Boolean = true) {
@@ -247,12 +362,24 @@ class MainActivity : Activity() {
         Prefs.setModel(this, if (modelGroup.checkedRadioButtonId == 2) Prefs.MODEL_SMART else Prefs.MODEL_FAST)
         Prefs.setAboutMe(this, aboutInput.text.toString())
         Prefs.setLiveSuggest(this, liveCheck.isChecked)
-        Prefs.setTheme(this, when (themeGroup.checkedRadioButtonId) {
-            22 -> Prefs.THEME_LIGHT
-            23 -> Prefs.THEME_DARK
-            24 -> Prefs.THEME_FLIRT
-            else -> Prefs.THEME_SYSTEM
+        Prefs.THEMES.getOrNull(themeGroup.checkedRadioButtonId - 60)?.let { th ->
+            if (th != Prefs.THEME_PHOTO || Prefs.photoFile(this).exists()) Prefs.setTheme(this, th)
+        }
+        Prefs.KEY_HEIGHTS.getOrNull(heightGroup.checkedRadioButtonId - 50)?.let { Prefs.setKeyHeight(this, it) }
+        Prefs.setTypingMode(this, when (typingGroup.checkedRadioButtonId) {
+            32 -> Prefs.TYPING_GESTURES
+            33 -> Prefs.TYPING_TAP
+            else -> Prefs.TYPING_SWIPE
         })
+        KeyLayouts.LAYOUTS.keys.toList().getOrNull(layoutGroup.checkedRadioButtonId - 40)?.let { Prefs.setLayout(this, it) }
+        Prefs.setSwipeTrail(this, trailCheck.isChecked)
+        Prefs.setAutocorrect(this, autocorrectCheck.isChecked)
+        Prefs.setQuickPeriod(this, periodCheck.isChecked)
+        Prefs.setEmojiPredict(this, emojiPredictCheck.isChecked)
+        Prefs.setKeyHints(this, hintsCheck.isChecked)
+        Prefs.setLongPressMs(this, longPressBar.progress + 150)
+        Prefs.setSoundVolume(this, volumeBar.progress)
+        Prefs.setVibrateStrength(this, strengthBar.progress)
         Prefs.setVibrate(this, vibrateCheck.isChecked)
         Prefs.setSound(this, soundCheck.isChecked)
         Prefs.setKeyPopup(this, popupCheck.isChecked)

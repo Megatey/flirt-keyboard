@@ -11,8 +11,8 @@ android {
         applicationId = "com.megatey.flirtkey"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
     }
 
     // A fixed key so each new build installs over the old one.

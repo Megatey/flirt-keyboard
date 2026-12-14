@@ -72,6 +72,15 @@ object AiClient {
         askAi(ctx, sb.toString(), u.toString(), 400, callback)
     }
 
+    /** Translates a message into [language] (the keyboard's 🌍 Translate). */
+    fun translate(ctx: Context, text: String, language: String, callback: (Result<List<String>>) -> Unit) {
+        val system = "You translate chat messages typed on a phone keyboard into $language. " +
+            "Keep the meaning, tone, warmth, slang level, names and emojis. Sound natural, like a native speaker texting. " +
+            "If the message is already in $language, return it unchanged. " +
+            "Reply with ONLY this JSON and nothing else: {\"suggestions\": [\"the translation\"]}"
+        askAi(ctx, system, text, 800, callback)
+    }
+
     private fun askAi(ctx: Context, system: String, user: String, maxTokens: Int, callback: (Result<List<String>>) -> Unit) {
         val engine = Prefs.engine(ctx)
         val claudeKey = Prefs.apiKey(ctx)

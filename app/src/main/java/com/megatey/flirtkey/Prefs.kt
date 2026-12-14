@@ -49,6 +49,23 @@ object Prefs {
     const val THEME_LIGHT = "light"     // Classic light
     const val THEME_DARK = "dark"       // Classic dark
     const val THEME_FLIRT = "flirt"     // Original FlirtKey pink
+    const val THEME_OCEAN = "ocean"
+    const val THEME_FOREST = "forest"
+    const val THEME_SUNSET = "sunset"
+    const val THEME_ROSE = "rose"
+    const val THEME_MIDNIGHT = "midnight"
+    const val THEME_PHOTO = "photo"     // your own photo as the background
+
+    /** Themes in the order the keyboard's 🎨 button cycles through them. */
+    val THEMES = listOf(THEME_SYSTEM, THEME_LIGHT, THEME_DARK, THEME_FLIRT, THEME_OCEAN, THEME_FOREST,
+        THEME_SUNSET, THEME_ROSE, THEME_MIDNIGHT, THEME_PHOTO)
+    val THEME_NAMES = mapOf(
+        THEME_SYSTEM to "Classic (follows phone)", THEME_LIGHT to "Classic light", THEME_DARK to "Classic dark",
+        THEME_FLIRT to "FlirtKey pink", THEME_OCEAN to "Ocean", THEME_FOREST to "Forest", THEME_SUNSET to "Sunset",
+        THEME_ROSE to "Rose", THEME_MIDNIGHT to "Midnight (pure black)", THEME_PHOTO to "My photo"
+    )
+
+    fun photoFile(ctx: Context) = java.io.File(ctx.filesDir, "kb_photo.jpg")
 
     fun theme(ctx: Context): String = sp(ctx).getString("theme", THEME_SYSTEM).orEmpty().ifBlank { THEME_SYSTEM }
     fun setTheme(ctx: Context, v: String) = sp(ctx).edit().putString("theme", v).apply()
@@ -85,4 +102,61 @@ object Prefs {
         val list = (listOf(e) + recentEmojis(ctx).filter { it != e }).take(32)
         sp(ctx).edit().putString("recent_emojis", list.joinToString(" ")).apply()
     }
+
+    // ---------- SwiftKey-style typing ----------
+
+    const val TYPING_SWIPE = "swipe"       // swipe across letters to type words
+    const val TYPING_GESTURES = "gestures" // swipe left = delete word, down = hide, up = capital
+    const val TYPING_TAP = "tap"           // taps only
+
+    fun typingMode(ctx: Context): String = sp(ctx).getString("kb_typing_mode", TYPING_SWIPE).orEmpty().ifBlank { TYPING_SWIPE }
+    fun setTypingMode(ctx: Context, v: String) = sp(ctx).edit().putString("kb_typing_mode", v).apply()
+
+    fun swipeTrail(ctx: Context): Boolean = sp(ctx).getBoolean("kb_swipe_trail", true)
+    fun setSwipeTrail(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_swipe_trail", v).apply()
+
+    fun autocorrect(ctx: Context): Boolean = sp(ctx).getBoolean("kb_autocorrect", true)
+    fun setAutocorrect(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_autocorrect", v).apply()
+
+    fun quickPeriod(ctx: Context): Boolean = sp(ctx).getBoolean("kb_quick_period", true)
+    fun setQuickPeriod(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_quick_period", v).apply()
+
+    fun emojiPredict(ctx: Context): Boolean = sp(ctx).getBoolean("kb_emoji_predict", true)
+    fun setEmojiPredict(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_emoji_predict", v).apply()
+
+    fun keyHints(ctx: Context): Boolean = sp(ctx).getBoolean("kb_key_hints", true)
+    fun setKeyHints(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_key_hints", v).apply()
+
+    fun layout(ctx: Context): String = sp(ctx).getString("kb_layout", "qwerty").orEmpty().ifBlank { "qwerty" }
+    fun setLayout(ctx: Context, v: String) = sp(ctx).edit().putString("kb_layout", v).apply()
+
+    /** Long-press delay in milliseconds. */
+    fun longPressMs(ctx: Context): Int = sp(ctx).getInt("kb_long_press", 350)
+    fun setLongPressMs(ctx: Context, v: Int) = sp(ctx).edit().putInt("kb_long_press", v).apply()
+
+    /** Key click volume, 0–100. */
+    fun soundVolume(ctx: Context): Int = sp(ctx).getInt("kb_sound_volume", 50)
+    fun setSoundVolume(ctx: Context, v: Int) = sp(ctx).edit().putInt("kb_sound_volume", v).apply()
+
+    /** Vibration strength, 0–100. */
+    fun vibrateStrength(ctx: Context): Int = sp(ctx).getInt("kb_vibrate_strength", 50)
+    fun setVibrateStrength(ctx: Context, v: Int) = sp(ctx).edit().putInt("kb_vibrate_strength", v).apply()
+
+    val KEY_HEIGHTS = listOf(40, 46, 52, 58)
+    val KEY_HEIGHT_NAMES = listOf("Small", "Normal", "Large", "Extra large")
+    fun keyHeight(ctx: Context): Int = sp(ctx).getInt("kb_key_height", 46)
+    fun setKeyHeight(ctx: Context, v: Int) = sp(ctx).edit().putInt("kb_key_height", v).apply()
+
+    /** One-handed mode: "off", "right" or "left". */
+    fun oneHanded(ctx: Context): String = sp(ctx).getString("kb_one_handed", "off").orEmpty().ifBlank { "off" }
+    fun setOneHanded(ctx: Context, v: String) = sp(ctx).edit().putString("kb_one_handed", v).apply()
+
+    /** Incognito: nothing is learned or saved to clipboard history. */
+    fun incognito(ctx: Context): Boolean = sp(ctx).getBoolean("kb_incognito", false)
+    fun setIncognito(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("kb_incognito", v).apply()
+
+    val TRANSLATE_LANGS = listOf("English", "French", "Spanish", "Portuguese", "German", "Yoruba", "Igbo",
+        "Hausa", "Nigerian Pidgin", "Arabic", "Swahili", "Chinese", "Hindi", "Italian")
+    fun translateLang(ctx: Context): String = sp(ctx).getString("kb_translate_lang", "French").orEmpty().ifBlank { "French" }
+    fun setTranslateLang(ctx: Context, v: String) = sp(ctx).edit().putString("kb_translate_lang", v).apply()
 }

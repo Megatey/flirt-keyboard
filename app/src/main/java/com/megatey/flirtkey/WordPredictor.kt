@@ -22,6 +22,31 @@ object WordPredictor {
     private var learnedFile: File? = null
 
     private val STARTERS = listOf("I", "Hey", "Hi")
+
+    /** Misspellings so common they're in the word list, so always fixed. */
+    private val MISSPELLINGS = mapOf(
+        "teh" to "the", "hte" to "the", "adn" to "and", "taht" to "that", "waht" to "what", "jsut" to "just",
+        "knwo" to "know", "yuo" to "you", "tommorow" to "tomorrow", "tomorow" to "tomorrow", "tommorrow" to "tomorrow",
+        "becuase" to "because", "beacuse" to "because", "recieve" to "receive", "recieved" to "received",
+        "wich" to "which", "untill" to "until", "thier" to "their", "beleive" to "believe", "seperate" to "separate",
+        "occured" to "occurred", "accomodate" to "accommodate", "wierd" to "weird", "freind" to "friend",
+        "definately" to "definitely", "goverment" to "government", "enviroment" to "environment",
+        "tounge" to "tongue", "truely" to "truly", "realy" to "really", "beautifull" to "beautiful",
+        "begining" to "beginning", "wether" to "whether", "alot" to "a lot", "noone" to "no one",
+        "thanx" to "thanks", "freinds" to "friends", "becasue" to "because", "srry" to "sorry", "beatiful" to "beautiful"
+    )
+
+    /** Words people type without the apostrophe. */
+    private val CONTRACTIONS = mapOf(
+        "i" to "i", "im" to "i'm", "ive" to "i've", "dont" to "don't", "cant" to "can't", "wont" to "won't",
+        "didnt" to "didn't", "doesnt" to "doesn't", "isnt" to "isn't", "wasnt" to "wasn't", "werent" to "weren't",
+        "arent" to "aren't", "havent" to "haven't", "hasnt" to "hasn't", "hadnt" to "hadn't",
+        "couldnt" to "couldn't", "shouldnt" to "shouldn't", "wouldnt" to "wouldn't", "youre" to "you're",
+        "youve" to "you've", "theyre" to "they're", "theyve" to "they've", "thats" to "that's",
+        "whats" to "what's", "wheres" to "where's", "theres" to "there's", "aint" to "ain't", "yall" to "y'all",
+        "shes" to "she's", "hes" to "he's", "itll" to "it'll", "wouldve" to "would've", "couldve" to "could've",
+        "shouldve" to "should've"
+    )
     private val FOLLOWERS = listOf("the", "to", "and")
 
     fun load(ctx: Context) {
@@ -154,6 +179,60 @@ object WordPredictor {
 
             val best = scores.entries.sortedByDescending { it.value }.map { it.key }.take(limit)
             return best.map { fixCase(it, current) }
+        }
+    }
+
+    /** Every word starting with [c], with a frequency score (for swipe typing). */
+    fun wordsStartingWith(c: Char): List<Pair<String, Double>> {
+        if (!loaded) return emptyList()
+        val first = c.lowercaseChar()
+        synchronized(this) {
+            val out = ArrayList<Pair<String, Double>>()
+            var i = lowerBound(first.toString())
+            while (i < sorted.size && sorted[i][0] == first) {
+                val w = sorted[i]
+                i++
+                if (w != "i" && CONTRACTIONS.containsKey(w)) continue // "wasnt": offer "wasn't" instead
+                out.add(w to (dict[w] ?: 0) + (learned[w] ?: 0) * 40.0)
+            }
+            for ((w, n) in learned) {
+                if (n >= 2 && w[0] == first && !dict.containsKey(w)) out.add(w to 350.0 + n * 50.0)
+            }
+            return out
+        }
+    }
+
+    /** A word in the dictionary, or one you've typed at least twice. */
+    fun isKnown(word: String): Boolean {
+        val w = word.lowercase()
+        synchronized(this) { return dict.containsKey(w) || (learned[w] ?: 0) >= 2 }
+    }
+
+    /**
+     * The autocorrection for a word you just finished, or null to leave it alone.
+     * Only fixes words that aren't real words (one letter off), and missing apostrophes.
+     */
+    fun correction(prev: String?, word: String, sentenceStart: Boolean): String? {
+        if (!loaded || word.isEmpty()) return null
+        val l = word.lowercase()
+        CONTRACTIONS[l]?.let { return fixCase(it, word).takeIf { f -> f != word } }
+        MISSPELLINGS[l]?.let { return fixCase(it, word) }
+        if (word.any { it.isDigit() }) return null
+        if (l.length < 3) return null
+        if (word[0].isUpperCase() && !sentenceStart) return null // probably a name
+        if (word.length > 1 && word.all { !it.isLetter() || it.isUpperCase() }) return null // SHOUTING / acronyms
+        synchronized(this) {
+            if (dict.containsKey(l) || (learned[l] ?: 0) >= 1) return null
+            val next = prev?.lowercase()?.let { pairs[it] }
+            var best: String? = null
+            var bestScore = 0.0
+            for (c in edits(l)) {
+                val base = dict[c] ?: continue
+                val s = base + (learned[c] ?: 0) * 40.0 + (next?.get(c) ?: 0) * 60.0
+                if (s > bestScore) { bestScore = s; best = c }
+            }
+            if (best == null || bestScore < 250) return null
+            return fixCase(best, word)
         }
     }
 
